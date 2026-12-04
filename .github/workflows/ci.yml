@@ -1,14 +1,3 @@
-# The checks that run on every push and pull request.
-#
-# Until now nothing verified this repository automatically: no typecheck, no
-# build, no tests. For a project whose whole value is "the proof is correct",
-# the Merkle tree and the audit chain are the last things that should rely on
-# someone remembering to check them by hand.
-#
-# Every third-party action is pinned to a commit SHA. Dependabot keeps the pins
-# current (see .github/dependabot.yml). A floating tag is a mutable reference,
-# and this repository is in the business of arguing that mutable references are
-# not evidence.
 name: CI
 
 on:
@@ -30,9 +19,6 @@ jobs:
     runs-on: ubuntu-latest
 
     services:
-      # The audit-chain tests are concurrency tests: they assert that simultaneous
-      # appends cannot fork the hash chain. That is not something an in-memory
-      # fake can demonstrate, so they run against a real Postgres.
       postgres:
         image: postgres:17-alpine
         env:
@@ -48,11 +34,7 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://letsseal:letsseal@localhost:5432/letsseal_test?schema=public
-      # The database tests refuse to run without this, so they can never be
-      # pointed at a real database by an ambient DATABASE_URL.
       TEST_DATABASE_URL: postgresql://letsseal:letsseal@localhost:5432/letsseal_test?schema=public
-      # Test-only values. The app refuses to start in production without real
-      # ones (see web/instrumentation.ts).
       AUTH_SECRET: ci-not-a-real-secret-0000000000000000
       AUDIT_HMAC_SECRET: ci-not-a-real-audit-key-000000000000
       LETSSEAL_SERVICE_TOKEN: ci-not-a-real-service-token
@@ -61,8 +43,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history: the migration-immutability check below asks what every
-          # past commit did to prisma/migrations, which a shallow clone cannot say.
           fetch-depth: 0
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -83,30 +63,11 @@ jobs:
         working-directory: web
         run: npx prisma migrate deploy
 
-      # The drift check below diffs the migrations against the schema using a
-      # throwaway shadow database. Prisma manages the SCHEMA inside it but will
-      # not create the database itself, so it has to exist first.
       - name: Create the shadow database
         env:
           PGPASSWORD: letsseal
         run: psql -h localhost -U letsseal -d letsseal_test -c 'CREATE DATABASE letsseal_shadow'
 
-      # A migration is written ONCE and never touched again.
-      #
-      # Prisma records a checksum when a migration is applied, so editing one
-      # that has already run makes `migrate deploy` fail on every database that
-      # applied the old text: production, and every self-hoster. The database is
-      # fine; the tool simply refuses to continue, and the failure surfaces on
-      # the next deploy rather than in the commit that caused it.
-      #
-      # A comment is enough to do it. That is the tempting case, because tidying
-      # a comment feels like it changes nothing, and the drift check above will
-      # not object: the schema still matches.
-      #
-      # Stated as history rather than as a diff against a base, so it holds for
-      # pushes, pull requests and rewritten branches alike: no commit anywhere in
-      # this repository may MODIFY a file under prisma/migrations. Adding is what
-      # migrations are for; changing one is the mistake.
       - name: Applied migrations are never edited
         run: |
           set -euo pipefail
@@ -121,14 +82,9 @@ jobs:
           fi
           echo "no migration has been edited after the fact ($(git log --diff-filter=A --format='%H' --name-only -- web/prisma/migrations | grep -c 'migration\.sql$' || true) added, 0 modified)"
 
-      # A migration that does not reproduce the schema is a deployment that will
-      # drift. Prisma reports the difference; an empty diff is the pass condition.
       - name: Migrations reproduce the schema exactly
         working-directory: web
         env:
-          # Prisma 7 takes the shadow database from prisma.config.ts rather than
-          # a --shadow-database-url flag, and --to-schema-datamodel is now
-          # --to-schema.
           SHADOW_DATABASE_URL: postgresql://letsseal:letsseal@localhost:5432/letsseal_shadow?schema=public
         run: |
           set -euo pipefail
@@ -146,9 +102,6 @@ jobs:
         working-directory: web
         run: npm run typecheck
 
-      # A hung test must not sit until the six-hour job ceiling. node's
-      # --test-timeout names the offending test; this is the backstop for a hang
-      # outside any single test, such as a connection pool that never drains.
       - name: Test
         working-directory: web
         timeout-minutes: 10
@@ -172,10 +125,6 @@ jobs:
         with:
           python-version: "3.13.3"
 
-      # Dependabot updates requirements.txt, but CI and deploy.sh both install
-      # from requirements.lock. A bump applied to one and not the other changes
-      # nothing that runs, and would go green having tested the old pins. This
-      # makes that drift a failure instead of a silence.
       - name: requirements.txt agrees with requirements.lock
         working-directory: signing-service
         run: |
@@ -203,9 +152,6 @@ jobs:
           ./.audit-venv/bin/pip install pip-audit==2.10.1
           ./.audit-venv/bin/pip-audit --disable-pip --no-deps -r requirements.lock
 
-      # test_seal.py is the end-to-end proof the README claims: build a CA, seal a
-      # PDF, validate it, then flip a byte and confirm the seal reports tampering.
-      # It existed and was never run automatically.
       - name: Build a throwaway CA
         env:
           LETSSEAL_P12_PASS: ci-not-a-real-passphrase
@@ -213,9 +159,7 @@ jobs:
           cd ca
           ./setup-ca.sh init
           ./setup-ca.sh org acme "Acme Test Ltd"
-          # Identity seals are minted by a dedicated intermediate rather than by an
-          # org's signing certificate, which is an end entity and cannot issue
-          # certificates. Without this the identity round trip cannot run at all.
+          # A dedicated intermediate issues identity signing certificates.
           ./setup-ca.sh identity-init
 
       - name: Seal, validate, tamper-check
@@ -224,51 +168,28 @@ jobs:
           LETSSEAL_P12_PASS: ci-not-a-real-passphrase
         run: ./.venv/bin/python test_seal.py
 
-      # The timestamp is requested from a service outside this repo, so passing a
-      # URL is not evidence a token came back. This reads the token back out of
-      # the sealed PDF, and separately proves an unreachable TSA degrades to an
-      # untimestamped seal instead of failing one. The service default asked for
-      # a timestamp and raised on every call for want of a validation context,
-      # and every caller had quietly opted out, so nothing was exercising it.
       - name: Signature timestamps are embedded, and a TSA outage is not fatal
         working-directory: signing-service
         env:
           LETSSEAL_P12_PASS: ci-not-a-real-passphrase
         run: ./.venv/bin/python test_timestamp.py
 
-      # A verification library can start rejecting a manifest whose signature,
-      # certificate chain and hash binding all still verify, because what it
-      # rejects is the manifest SHAPE. Only asserting the verdict a recipient
-      # actually sees catches that. Each seal type needs its own round trip:
-      # proving one of them says nothing about the other seven.
       - name: C2PA seal still verifies as trusted (guards the manifest shape)
         working-directory: signing-service
         env:
           LETSSEAL_P12_PASS: ci-not-a-real-passphrase
         run: ./.venv/bin/python test_c2pa.py
 
-      # The remaining six seal types, each sealed, verified and tampered with. With
-      # this and the two steps above, every seal type Let's Seal issues has a check
-      # that asserts the verdict a recipient sees, rather than merely that sealing
-      # returned without raising.
       - name: Every other seal type still verifies (xmldsig, smime, blob, identity, attestation, detached)
         working-directory: signing-service
         env:
           LETSSEAL_P12_PASS: ci-not-a-real-passphrase
         run: ./.venv/bin/python test_seal_types.py
 
-      # The conformance vectors and the reference verifier check each other. These
-      # are the fixtures an independent implementation calibrates against, so the
-      # two drifting apart quietly would miscalibrate everyone using them. Writing
-      # them caught the reference verifier reporting an altered document as having
-      # an unrecognised issuer, which is the right verdict for the wrong reason.
       - name: Conformance vectors agree with the reference verifier
         working-directory: spec/vectors
         run: ../../signing-service/.venv/bin/python run.py
 
-      # A CA that cannot withdraw a certificate is not finished. This asserts the
-      # distinction that matters: after revocation the signature is still `valid`
-      # (it really was made by that key) but no longer `trusted`.
       - name: Revocation stops a certificate being trusted
         working-directory: signing-service
         env:
@@ -276,13 +197,6 @@ jobs:
           LETSSEAL_CA_DIR: ../ca/out
         run: ./.venv/bin/python test_revocation.py
 
-      # CPS §4.9 undertakes that the published revocation list carries its own
-      # integrity. This asserts the wire format SPEC.md §8.5 fixes: that the signing
-      # service and the reference verifier build identical signed bytes, that the
-      # signature survives the re-encoding between them, and that it refuses a
-      # tampered, reordered or foreign-signed list. It mints its own throwaway CA,
-      # so unlike the step above it needs no provisioned key material and runs
-      # everywhere, which a format test has to.
       - name: The revocation list signs itself, and the verifier agrees
         working-directory: signing-service
         run: ./.venv/bin/python test_revocation_signature.py
@@ -301,11 +215,6 @@ jobs:
         with:
           workspaces: cli-rs
 
-      # sealbot is a published binary that verifies seals and carries an API key.
-      # Nothing was compiling it on push: the release workflow only builds on a
-      # tag, so a dependency bump or a bad edit reached main unchecked. Three
-      # Rust dependency PRs, one of them a major (ureq 2 -> 3), were reported
-      # green by CI without ever being built.
       - name: Build
         working-directory: cli-rs
         run: cargo build --locked --all-targets
@@ -314,17 +223,9 @@ jobs:
         working-directory: cli-rs
         run: cargo test --locked
 
-      # Warnings are errors here: this is a security tool, and clippy's default
-      # lints catch the kind of slip (ignored Result, truncating cast) that
-      # matters most in one.
       - name: Clippy
         working-directory: cli-rs
         run: cargo clippy --locked --all-targets -- -D warnings
-
-      # No `cargo fmt --check` gate. This crate predates rustfmt being applied to
-      # it, so turning that on would mean reformatting security-critical files
-      # wholesale as a side effect of a dependency pass. Worth doing as its own
-      # deliberate commit, not smuggled in here.
 
   sdk:
     name: TypeScript SDK (build)
@@ -337,9 +238,6 @@ jobs:
           cache: npm
           cache-dependency-path: sdk/ts/package-lock.json
 
-      # sdk/ts is published to npm and nothing was compiling it on push, so a
-      # dependency bump there merged unverified. It builds with the TypeScript 7
-      # native compiler because it calls tsc directly, unlike the web app.
       - name: Install
         working-directory: sdk/ts
         run: npm ci

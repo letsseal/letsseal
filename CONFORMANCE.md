@@ -9,22 +9,20 @@ self-hosted CA states its own in its own policy.
 
 This is the list an independent implementer ticks off to answer one question: **is my
 implementation conformant?** Every item below traces to a numbered section of the
-specification, given in brackets after the requirement. Where the specification is silent
-or admits more than one reading, that is recorded in [Open points](#open-points) at the
-end rather than resolved here.
+specification, given in brackets after the requirement. [Open points](#open-points)
+provides stable references to the applicable rules and fixture coverage.
 
 ## How to read this document
 
 - The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT** and **MAY** are to be
   interpreted as described in BCP 14 (RFC 2119, RFC 8174) when, and only when, they appear
   in all capitals, as here.
-- Each item cites the section it derives from. Every item now traces to a normative
+- Each item cites the section it derives from. Every item traces to a normative
   sentence in the specification or, where the requirement is about demonstrating
   conformance rather than about a seal, to [§7](#7-self-test) of this document with SPEC
   §10 behind it.
 - Every requirement carries a stable identifier of the form **C-1**, **C-2**, and so on,
-  so a review can cite "C-12" and both parties know which line is meant. One item is
-  lettered, **C-3a**, so that adding it left the identifiers around it in place.
+  so a review can cite "C-12" and both parties know which line is meant. Lettered identifiers such as **C-3a** also serve as stable references.
 - Citations are `[SPEC §n]` for SPEC.md and `[CPS §n]` for CPS.md. Where an item derives
   from a single bullet of a section, the bullet's own wording is quoted after the section
   number, for example `[SPEC §2, "PDF"]`.
@@ -614,74 +612,62 @@ demonstrated nothing about C-7, C-8, C-40 or C-38a. [SPEC §8]
 
 ## Open points
 
-Places where the specification admits more than one reading. These are recorded rather
-than resolved, so an implementer knows where two conformant-looking implementations may
-diverge, and so the ambiguity can be closed in a later version.
+Numbered entries provide stable references to the applicable rules and fixture coverage.
+Items marked **Closed** state the applicable specification rule.
 
-An entry a later version of SPEC.md settles is struck through and marked **Closed**, with
-the section that settled it named. Closed entries keep their number, so a review citing
-"Open point 6" still lands on the same question and reads how it was answered.
-
-1. ~~SPEC §8 step 2 names PAdES alone.~~ **Closed.** SPEC.md §8.3 step 2 now validates
+1. **Format-native signature validation. Closed.** SPEC.md §8.3 step 2 validates
    "the format-native signature defined in §2" for the artifact's type, so the algorithm is
    one algorithm over all five delivery forms (C-2, C-3), and §8.2 states coverage per
    format rather than in terms of PDF.
-2. ~~"Coverage is the entire file" for enveloped forms.~~ **Closed.** SPEC.md §8.2 defines
+2. **Coverage by seal format. Closed.** SPEC.md §8.2 defines
    `entire_file` per format: the entire file for PDF, following from `intact` for a detached
    signature, the document with the signature element excluded for XML-DSig, the hard
    binding with the manifest store excluded for C2PA, and the signed part in full for
    S/MIME. C-61 carries the table.
-3. ~~A proof with no `.ots`.~~ **Closed.** SPEC.md §3.1 names `absent` for an artifact
+3. **Anchor state without a proof. Closed.** SPEC.md §3.1 names `absent` for an artifact
    supplied with no anchor proof, and §8.4 reports anchor state beside the verdict rather
    than folded into it, so a seal that is intact, valid, trusted and entire-file with no
    anchor is `authentic, anchor absent` (C-25, C-62, C-64).
-4. ~~§8 step 3 names Bitcoin.~~ **Closed.** SPEC.md §8.3 step 4 now verifies the `.ots`
-   against the ledger of §3 and reports the state from the §3.1 vocabulary, naming no
-   particular chain, which is the reading C-29 already took.
-5. ~~Revocation is absent from SPEC.md.~~ **Closed.** SPEC.md §8.3 step 5 makes consulting
+4. **Ledger verification for anchors. Closed.** SPEC.md §8.3 step 4 verifies the `.ots`
+   against the ledger of §3 and reports the state from the §3.1 vocabulary, independently of the choice of ledger (C-29).
+5. **Revocation list consultation. Closed.** SPEC.md §8.3 step 5 makes consulting
    the published revocation list a step of the algorithm, fixes the reason semantics, and
    requires an `unchecked` report where the list is out of reach (C-38 to C-43, C-68). The
    concrete reason codes stay with the issuing CA's policy, CPS §4.9 for the Let's Seal CA.
-6. ~~The moment at which certificate validity is judged.~~ **Closed.** SPEC.md §8.3 step 3
+6. **Certificate validity time. Closed.** SPEC.md §8.3 step 3
    judges validity at the anchored time where a confirmed anchor is present and at
    verification time otherwise, with a SHOULD to say which (C-63).
-7. ~~"canonical-JSON" in the §6 leaf is undefined.~~ **Closed.** SPEC.md's Conventions
+7. **Canonical JSON encoding for log leaves. Closed.** SPEC.md's Conventions
    define canonical JSON as the members in the order the shape gives, with no insignificant
    whitespace, encoded as UTF-8, integers with no fraction part or exponent, and RFC 8259
    string escapes; §6 fixes the leaf's member order as `{v, sha256, sealType, certCN, ts}`
    and states that sorting, RFC 8785 JCS among them, computes a different leaf hash (C-32).
-8. ~~The STH signature encoding is unspecified.~~ **Closed.** SPEC.md §6 fixes the
+8. **Signed Tree Head signature encoding. Closed.** SPEC.md §6 fixes the
    signature as ECDSA on P-256 over SHA-256 of the canonical bytes, DER-encoded and carried
    as base64, served with the log certificate and chain as PEM so an STH is self-contained,
    and names the JSON members an STH carries (C-65, C-66).
-9. ~~Inclusion proof inputs.~~ **Closed.** SPEC.md §6 names the served shape
+9. **Inclusion proof inputs. Closed.** SPEC.md §6 names the served shape
    `{index, treeSize, leafHash, rootHash, proof[]}`, with `index` and `treeSize` REQUIRED
    because RFC 6962 audit-path arithmetic is performed with them (C-67).
-10. ~~The `anchor` state vocabulary.~~ **Closed.** SPEC.md §3.1 fixes it at `confirmed`,
+10. **Anchor state vocabulary. Closed.** SPEC.md §3.1 fixes it at `confirmed`,
     `pending`, `absent` and `unverified` (C-64). The log's own heads draw from the same four
-    (C-35), and the strings a verifier used to emit for a check it could not run, `unknown`,
-    `error` and `no-ots-client` among them, are `unverified`, which §3.1 keeps distinct from
-    `pending` on purpose. The §4 JSON's `anchor` member carries a state from that vocabulary
-    plus the block.
-11. ~~No verdict term for "no seal present."~~ **Closed.** SPEC.md §8.4 now fixes the
+    (C-35). A verifier reports `unverified` when it cannot run the check. The §4 JSON's `anchor`
+    member carries a state from that vocabulary plus the block.
+11. **Verifier verdict vocabulary. Closed.** SPEC.md §8.4 fixes the
     vocabulary at `unsealed`, `altered`, `unrecognised` and `authentic`, with a precedence
     order, and the reference verifier reports `UNSEALED`.
-12. ~~§8.2's coverage table against the §5 supply-chain forms.~~ **Closed.** The table now
+12. **Coverage for supply-chain signatures. Closed.** The table
     carries a row for the supply-chain blob signature and one for the DSSE attestation,
-    and says why they are listed: not because they follow a different rule, but because a
-    verifier meets them and should not have to derive the answer. Every §5 form signs over
+    as explicit entries for verifiers. Every §5 form signs over
     a digest, so `entire_file` follows from `intact`, and a signature committing to a
     digest of the whole artifact cannot cover part of it.
-13. ~~Behaviours SPEC.md states descriptively, which this document reads as normative.~~
-    **Closed.** Each of the sentences this entry listed is now a requirement in SPEC.md,
-    so no item here rests on an inference:
+13. **Normative requirements. Closed.** SPEC.md sets the following requirements.
 
     - §4 states the permalink as a MUST and requires the lowercase hexadecimal form of the
       digest wherever it identifies or is displayed (C-1).
     - §2 carries a requirement that a verdict be reachable from the artifact, the pinned
       root and public standards alone, with no network call to the issuer or to any party
-      named in the proof. That is what the per-format examples meant by verifying with
-      stock tooling and no Let's Seal server (C-14, C-21, C-22, C-24).
+      named in the proof. The per-format examples show verification with stock tooling (C-14, C-21, C-22, C-24).
     - §2's C2PA and XML rows say a conforming verifier MUST configure, and MUST pin, the
       published root as the trust anchor (C-19, C-21).
     - §2's email row states the mail-client presentation as a MUST (C-23).
@@ -690,12 +676,9 @@ the section that settled it named. Closed entries keep their number, so a review
     - §10 requires an implementation claiming conformance to reproduce the vectors'
       required results and to say which it ran (C-58).
 
-    Two of the entry's items were already settled before this pass and the entry had not
-    caught up: §3 has stated the `.ots` as a MUST throughout (C-25), and the revocation
-    list's entry shape moved from CPS §7.2 into SPEC §8.5 when open point 17 closed
-    (C-39).
-14. ~~The intermediate CAs are absent from SPEC.md.~~ **Closed.** SPEC.md §2 now states
-    both halves. Only the root is a trust anchor: a deployment MAY place intermediates
+    - §3 requires the `.ots` (C-25).
+    - §8.5 defines the revocation list entry format (C-39).
+14. **Intermediate certificates and trust anchors. Closed.** SPEC.md §2 defines the trust anchor and path-building requirements. Only the root is a trust anchor: a deployment MAY place intermediates
     beneath it, the Let's Seal CA places two, and an intermediate MUST NOT be pinned as an
     anchor in its own right (C-4a). And the path MUST be constructible from what the
     artifact carries: the delivery forms of §2 embed the intermediates in the signature,
@@ -705,13 +688,10 @@ the section that settled it named. Closed entries keep their number, so a review
     convenience that confers no trust, which is what `spec/verify.py` does with the
     published one.
 
-    Writing it down caught the reference verifier contradicting the rule. Pinning a full
-    `chain.pem` promoted every certificate in it to a trust anchor, so the intermediate
-    became one, path building stopped there, and the root's signature over it was never
-    checked. `_split_anchors` now takes only the self-signed certificates as anchors.
-    `signing-service/blobsign.py` also documented `--certificate-chain letsseal-root.crt`,
-    which cannot work now that subscriber certificates are issued by the Intermediate CA
-    rather than the root; it names the sidecar the seal response already returns.
+    The reference verifier's `_split_anchors` treats only self-signed certificates as
+    trust anchors and uses intermediates solely as path-building material.
+    `signing-service/blobsign.py` documents the full-chain sidecar from the seal response
+    as the argument to `--certificate-chain`.
 15. **The vectors cover the seal and revocation.** `spec/vectors/` ships seventeen fixtures
     over SPEC §2, §8.3 step 5, §8.4 and §8.5, which is [§1](#1-verifier-the-core-algorithm),
     [§2](#2-verifier-per-format-requirements) and [§5](#5-verifier-revocation) of this
@@ -735,7 +715,7 @@ the section that settled it named. Closed entries keep their number, so a review
     standing outside the evidence the rule rests on. `spec/vectors/README.md` and the
     manifest both say so at the point of use, and vector 011 fixes the case the concession
     could otherwise hide: with no proven moment at all, the seal is refused.
-16. ~~SPEC §8 counts the conjuncts two ways.~~ **Closed.** SPEC.md §8.1 lists the four
+16. **Authenticity requirements. Closed.** SPEC.md §8.1 lists the four
     facts and §8.4 states the rule once: an artifact is SEAL-authentic if and only if
     `intact` and `valid` and `trusted` and `entire_file` all hold. Four conjuncts, and only
     four, which C-6 carries. That is the reading which catches vector 002, a PDF with one
@@ -743,21 +723,19 @@ the section that settled it named. Closed entries keep their number, so a review
     the other fields freely, since an implementation may reasonably report the certificate
     chain as sound while the bytes have moved. `spec/verify.py` and
     `spec/vectors/manifest.json` compute authenticity the same way.
-17. ~~The Let's Seal revocation list is served as plain JSON today.~~ **Closed.** SPEC.md
+17. **Revocation list signatures. Closed.** SPEC.md
     §8.5 defines the list's shape and the bytes a signature covers: the tag
     `letsseal.revocations.v1`, then canonical JSON of `version`, `updated_at` and `revoked`
     in that order. `signing-service/translog.py` `sign_revocations` signs those bytes with
     the same log key that signs an STH, and `revocation.py` `published()` carries
     `signature`, `logCert` and `logChain` in the document, so a verifier needs one fetch
-    and nothing else. C-38 states the check as a MUST where a signature is present, and
+    for the list and its chain. C-38 states the check as a MUST where a signature is present, and
     C-38a requires the signing certificate chain to the pinned root and an unverifiable
     list be reported `unchecked`. `spec/verify.py` implements it.
 
-    The signature covers a reconstruction rather than the bytes received, which is what
-    makes it survivable: the list is re-encoded three times between the CA's file and a
-    reader, and `fetched_at` is stamped per request, so a signature over the wire bytes
-    would have been broken before it arrived.
-18. ~~The supply-chain lane appends a second leaf shape.~~ **Closed.** SPEC.md §6 now says
+    Reconstruct the canonical bytes to verify the signature across JSON re-encoding.
+    The per-request `fetched_at` field is outside the signed bytes.
+18. **Supply-chain leaf encoding. Closed.** SPEC.md §6 says
     a log MAY carry a second leaf shape and a verifier MUST expect one: where a deployment
     offers the supply-chain profile, the leaf payload for those artifacts is the exact
     canonicalised Rekor entry body, a `hashedrekord` or a `dsse`, taken verbatim so stock
@@ -765,17 +743,15 @@ the section that settled it named. Closed entries keep their number, so a review
     reading the whole log MUST NOT assume every payload parses as the metadata object of
     C-32, and that the tree arithmetic is unaffected either way, a leaf hash being
     `SHA-256(0x00 ‖ payload)` whatever the payload is.
-19. ~~The media set for C2PA is unsettled.~~ **Closed.** SPEC.md §2 fixes the set at jpeg,
+19. **Supported C2PA media. Closed.** SPEC.md §2 fixes the set at jpeg,
     png, webp, tiff, gif, avif, heic, heif and dng for images; mp4 and quicktime for video;
     and mp3, flac and mp4 audio for audio, which is what the reference sealer accepts. It
     also states the test a format has to pass before it joins: the manifest's hard binding
     must detect a change to the payload rather than merely embed, because a container that
     takes a manifest while leaving edits undetected carries a seal asserting nothing. That
     is why avi and wav are excluded despite embedding, and it is a rule a second
-    implementation can apply rather than a list it has to copy. C-18 carries the same set,
-    and the §2 heading now reads Media rather than Image, the set having covered video and
-    audio for some time.
-20. ~~The verdict a revoked certificate earns.~~ **Closed.** SPEC.md §8.4 names the
+    implementation can apply rather than a list it has to copy. C-18 carries the same set.
+20. **Verdict for revoked certificates. Closed.** SPEC.md §8.4 names the
     mapping: row 3 reports `unrecognised` both for a certificate chaining elsewhere than the
     pinned root and for one a revocation reaches, so the withdrawal of trust in §8.3 step 5
     has a verdict to land in. C-62, C-59, §5's opening, the Internet-Draft's verdict table

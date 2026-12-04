@@ -1,17 +1,9 @@
 """
 End-to-end proof that a withdrawn certificate stops being trusted.
 
-Org certificates are issued for five years and the verifier runs with revocation
-checking off, because a self-anchored CA publishes no CRL or OCSP responder. A CA
-therefore needs its own way to retract a certificate: without one, a leaked
-signing key or an org suspended for impersonation would go on producing seals
-that verify as trusted for the rest of that five years.
-
-The distinction being asserted matters as much as the revocation itself:
-
-  valid   stays TRUE after revocation. That signature really was made by that
-          key over those bytes, and saying otherwise would be a lie.
-  trusted goes FALSE. We no longer vouch for the key that made it.
+The self-anchored CA publishes a revocation list. A seal under a compromised
+certificate retains its valid signature and loses trust, irrespective of when
+the seal was made.
 
 Run:  LETSSEAL_P12_PASS=<pass> LETSSEAL_CA_DIR=../ca/out ./.venv/bin/python test_revocation.py
 Needs a CA built with ca/setup-ca.sh and an `acme` org, exactly like test_seal.py.

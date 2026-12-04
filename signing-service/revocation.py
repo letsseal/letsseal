@@ -1,13 +1,8 @@
 """
-revocation.py: the answer to "this certificate should not be trusted any more".
-
-Until this existed, a Let's Seal certificate could not be withdrawn. Org certs are
-issued for five years, the verifier ran with revocation checking off
-(`revocation_mode="soft-fail"`, `allow_fetching=False`), and no CRL or OCSP
-responder was published anywhere. So if an org's signing key leaked, or an org was
-suspended for impersonating someone, every seal it had ever issued kept verifying
-as `trusted`, forever. Suspension only stopped NEW seals at the app tier; the
-cryptography went on saying yes.
+The signing service and reference verifier consult a published certificate
+revocation list to decide whether a seal remains trusted. Suspending an
+organisation blocks new seals at the application tier. Use certificate
+revocation to withdraw trust according to the reason and the proven seal time.
 
 Why not a classic CRL or OCSP:
 
@@ -191,7 +186,6 @@ def published(sign=None) -> dict:
     key material out of this module, which otherwise touches none. Signing failure
     is not fatal: the list still publishes, unsigned, because a CA that cannot reach
     its key should still be able to tell the world which certificates are withdrawn.
-    A verifier consulting an unsigned list is exactly the pre-signature behaviour.
     """
     path = _revocations_path()
     try:

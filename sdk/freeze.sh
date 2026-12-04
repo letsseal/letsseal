@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Re-freeze the OpenAPI contract from a running signing service.
-# The frozen openapi.json is the single source of truth every SDK is built from.
 set -euo pipefail
 API="${LETSSEAL_API:-http://127.0.0.1:8081}"
 here="$(cd "$(dirname "$0")" && pwd)"

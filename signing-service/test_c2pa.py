@@ -2,15 +2,8 @@
 C2PA round trip: seal an image -> read the manifest back -> confirm the verdict
 is Trusted -> flip a byte and confirm it stops being trusted.
 
-A verification library is the kind of dependency whose upgrade can invalidate
-already-issued seals without any code of ours changing, so the round trip is
-asserted per seal type rather than per signing stack: covering one seal type
-says nothing about the others.
-
-The failure guarded against here is specific and easy to miss. The signature,
-the certificate chain and the hash binding can all keep verifying while only the
-manifest SHAPE is rejected, and a check that asserts merely "sealing did not
-throw" stays green throughout. This asserts the VERDICT a recipient sees.
+The manifest shape, signature, chain and hash binding all affect the recipient's
+verdict. Check validity and trust after sealing, then test tamper detection.
 
 Run:  ./.venv/bin/python test_c2pa.py
 """
@@ -66,8 +59,7 @@ def main() -> int:
         return 1
     if not verdict["valid"]:
         print(f"FAIL: a freshly sealed image is not valid (state={verdict.get('validation_state')}).")
-        print("      The signature and hash binding may still be fine; check whether the")
-        print("      c2pa library now rejects the manifest shape built in c2pa_seal._manifest.")
+        print("      Check that c2pa_seal._manifest builds a shape accepted by the verifier.")
         return 1
     if not verdict["trusted"]:
         print("FAIL: a freshly sealed image does not chain to our root")
@@ -106,9 +98,7 @@ def tamper_sweep(sealed: bytes, mime: str = "image/png") -> tuple[int, int]:
 
 
 def seal_with_legacy_manifest(image: bytes) -> bytes:
-    """Produce a seal in the pre-conformance shape: `c2pa.created` with no
-    `digitalSourceType`. Built here rather than checked in as a fixture so it is
-    signed by the same throwaway CA the rest of the test uses."""
+    """Sign a fixture with c2pa.created and no digitalSourceType using the test CA."""
     from c2pa import Builder, Signer, Context, C2paSigningAlg
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -129,21 +119,14 @@ def seal_with_legacy_manifest(image: bytes) -> bytes:
 
 
 def legacy_checks(original: bytes) -> int:
-    """Seals issued before the manifest carried a digital source type must keep
-    verifying, and a TAMPERED one of those must still be refused.
-
-    The second half is the one that matters. The compatibility path exists to
-    forgive a missing field, and the failure mode to fear is that it quietly
-    forgives an altered image as well, which would turn the product's core claim
-    inside out."""
-    print("==> legacy manifest: a seal made before the source-type rule")
+    """Accept an intact legacy manifest without digitalSourceType and refuse tampering."""
+    print("==> legacy manifest without digitalSourceType")
     legacy = seal_with_legacy_manifest(original)
     v = verify_c2pa(legacy, "image/png", CA_ROOT)
     print(f"    valid={v['valid']}  trusted={v['trusted']}  "
           f"legacy={v.get('legacy_manifest', False)}  state={v.get('validation_state')}")
     if not (v["valid"] and v["trusted"]):
-        print("FAIL: an intact seal from before the rule change no longer verifies.")
-        print("      Copies already distributed cannot be re-sealed, so this must hold.")
+        print("FAIL: an intact manifest without digitalSourceType must verify.")
         return 1
     if not v.get("legacy_manifest"):
         print("FAIL: it verified, but was not flagged as the legacy shape")

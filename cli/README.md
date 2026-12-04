@@ -26,8 +26,8 @@ sealbot seal  contract.pdf --org acme                    # seal a PDF with your 
 sealbot issue --id ci --cn "My CI" --profile code        # get a signing cert (key stays local)
 ```
 
-> **Migrating:** `notarize` is now `anchor --publish`; `upgrade <f>.ots` is now `verify <f>.ots`.
-> The old verbs still run (with a one-line notice) so existing scripts keep working.
+> `notarize` is a compatibility alias for `anchor --publish`, and `upgrade <f>.ots`
+> is an alias for `verify <f>.ots`. Both aliases print a one-line notice.
 
 ## `watch`, turning a folder into an always-on notary
 

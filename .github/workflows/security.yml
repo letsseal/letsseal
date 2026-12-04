@@ -28,9 +28,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The rules live in this repository, so the meaning of a passing scan is
-      # fixed by the reviewed commit. The engine runs without an account, token
-      # or source upload.
       - name: Semgrep
         env:
           SEMGREP_SEND_METRICS: "off"
@@ -56,9 +53,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Use the upstream binary rather than a repository-permissioned action.
-      # The version and published archive digest are fixed, and a changed
-      # download fails before any downloaded code executes.
       - name: Install Gitleaks
         run: |
           set -euo pipefail
@@ -70,8 +64,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
           chmod 0755 "$RUNNER_TEMP/gitleaks"
 
-      # Scan an archive of HEAD so the input is exactly the tracked release
-      # tree. Runner files, Git metadata and untracked build output are excluded.
       - name: Scan tracked release tree
         run: |
           set -euo pipefail

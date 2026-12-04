@@ -192,21 +192,16 @@ policy and certification practice statement {{SEAL-CPS}} written in the RFC 3647
 {{RFC3647}} framework are published. Where this document and that implementation
 disagree, the disagreement is a defect in one of them and reports are welcome.
 
-Some requirements stated here reach ahead of what the reference implementation exercises
-today, and naming them is more useful than leaving a reader to discover them. The
-published revocation list is served unsigned. The time-bounded revocation semantics of
-{{revocation}} and the certificate-validity rule of {{validity-time}} are specified
-against a confirmed anchor's proven time; the reference verifier supplies that time where
-a confirmed anchor is present, and a caller that evaluates revocation without supplying it
-has every revocation reach every seal, which is the safe direction. The reference verifier
-consults the revocation list for the leaf certificate and reports `unchecked` where it
-cannot reach it; extending that consultation to every certificate in the path, as
-{{verify-revocation}} requires, remains to be done. The log serves inclusion and
-consistency proofs, and the leaf entry bytes and the ledger commitment on a Signed Tree
-Head are held rather than served. The Log ID of {{log-id}} is computed by the
-implementation and reachable to its operator, and publishing it beside the root
-fingerprint remains to be done. Each of these is tracked as an implementation defect
-against this document.
+The verification algorithm in {{verify-revocation}} specifies how to check the
+certificate path against the revocation list. Apply time-bounded revocation and
+certificate validity using the proven time of a confirmed anchor where
+available, as specified in {{revocation}} and {{validity-time}}. Without a
+proven time, a matching revocation blocks trust.
+
+The reference log serves inclusion and consistency proofs. Leaf entry bytes
+and the ledger commitment for a Signed Tree Head are unavailable through the
+public log API. The Sigstore trusted root carries the Log ID, which is absent
+from the root fingerprint publication required by {{log-id}}.
 
 # Conventions and Definitions
 

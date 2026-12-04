@@ -33,8 +33,7 @@ sealbot issue --id ci --cn "My CI" --profile code     # signing cert; key genera
 - **Honesty:** composes OpenTimestamps + an X.509 CA; trust is self-anchored (verify via the
   portal + blockchain, not OS/Adobe trust stores).
 
-> **Migrating:** `notarize` → `anchor --publish`; `upgrade <f>.ots` → `verify <f>.ots`. The old
-> verbs still run (with a one-line notice) so existing scripts keep working.
+> `notarize` is a compatibility alias for `anchor --publish`, and `upgrade <f>.ots`
+> is an alias for `verify <f>.ots`. Both aliases print a one-line notice.
 
-This supersedes the Node reference client in `../cli`. Same verbs, same API, since the API is the
-product; clients are cheap.
+The Rust and [Node](../cli) clients share the same commands and service API.

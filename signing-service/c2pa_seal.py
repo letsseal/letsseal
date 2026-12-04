@@ -1,7 +1,7 @@
 """
 c2pa_seal.py — C2PA (Content Credentials) seals for images.
 
-Three delivery forms of the one SEAL now exist:
+Examples of SEAL delivery forms:
   • PAdES  (seal.py)      — signature embedded inside a PDF.
   • CAdES  (detached.py)  — a `.sig` sidecar beside any file (digest-only).
   • C2PA   (this)         — a signed provenance manifest embedded INTO an image.

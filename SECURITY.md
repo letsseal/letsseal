@@ -9,7 +9,7 @@ can have. We want to hear about it early and we will work with you on it.
 
 **Use GitHub private vulnerability reporting.** Open the repository's **Security**
 tab and choose **Report a vulnerability**. The report stays private to you and the
-maintainers, and it gives us a private fork to develop and review the fix in.
+maintainers.
 
 If you would rather use email, write to **security@letsseal.org**. Please put
 "vulnerability report" in the subject.
@@ -100,8 +100,8 @@ and uses the build type
 `https://letsseal.org/provenance/release-source-verification/v1`.
 See [release signing](docs/release-signing.md) for the operator workflow.
 
-v0.1.0 predates this policy. It was signed in CI and uses different asset
-names: `letsseal-0.1.0.tar.gz` with `.cosign.bundle` and `.att.bundle`. For
+For the CI-signed v0.1.0 release, use `letsseal-0.1.0.tar.gz` with its
+`.cosign.bundle` and `.att.bundle` sidecars. For
 every release, `SHA256SUMS` covers all published build assets and the Bitcoin
 anchor covers the source archive.
 

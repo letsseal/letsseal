@@ -62,25 +62,24 @@ async function main() {
   console.log(`Checked ${rows.length} digest-only seal(s).\n`);
 
   if (dupes.length) {
-    console.log(`${dupes.length} digest(s) now carry more than one seal (expected after the fix):`);
+    console.log(`${dupes.length} digest(s) carry more than one seal (expected: each organisation has its own record):`);
     for (const d of dupes.slice(0, 20)) console.log(`  ${d.sha256}  ${d.n} seals`);
     console.log("");
   }
 
   if (unchecked.length) {
-    console.log(`${unchecked.length} seal(s) could not be checked (bytes not retained, which is normal):`);
+    console.log(`${unchecked.length} seal(s) could not be checked (no stored certificate; normal when bytes are not retained):`);
     for (const u of unchecked.slice(0, 10)) console.log(`  ${u.sha256.slice(0, 16)}...  ${u.why}`);
     console.log("");
   }
 
   if (!broken.length) {
-    console.log("NO AFFECTED PROOFS. No stored certificate disagrees with the signature it sits beside.");
-    console.log("The collision never happened on this deployment.");
+    console.log("No certificate CN mismatches detected.");
     await db.$disconnect();
     process.exit(0);
   }
 
-  console.log(`AFFECTED: ${broken.length} proof(s) whose stored certificate is not the one that signed.\n`);
+  console.log(`AFFECTED: ${broken.length} proof(s) with different record and stored certificate CNs.\n`);
   for (const b of broken) {
     console.log(`  /d/${b.sha256}`);
     console.log(`      seal type      ${b.sealType}`);
@@ -89,11 +88,12 @@ async function main() {
     console.log(`      sealed         ${b.sealedAt.toISOString()}`);
   }
   console.log(`
-What to do: the signature in the row is intact and the seal is genuine. Only the
-stored certificate beside it was overwritten. Ask the affected business to re-seal
-those artifacts (the API call is idempotent per org now, so it will create their
-own record with their own sidecars), or restore the certificate from a backup
-taken before the overwrite.`);
+A certificate mismatch leaves the signature in the record intact and the seal genuine
+when verified against its corresponding signing certificate.
+Restore matching certificate sidecars from a verified backup, or ask the
+affected organisation to re-seal the artifacts. The API scopes seal records
+and sidecars to the organisation's seal for that digest. Verify each proof
+after recovery.`);
 
   await db.$disconnect();
   process.exit(1);

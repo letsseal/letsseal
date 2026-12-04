@@ -63,7 +63,7 @@ body {
 }
 
 :root {
-  /* Warm-paper palette (taxura claude-ui-kit) + Trust Blue accent. */
+  /* Warm-paper palette with a Trust Blue accent. */
   --background: #faf9f5;              /* warm paper */
   --foreground: #141413;             /* warm ink */
   --card: #ffffff;

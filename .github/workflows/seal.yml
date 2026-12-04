@@ -1,5 +1,3 @@
-# Anchor every push on the public ledger, with Let's Seal. Keyless and
-# digest-only: only the SHA-256 of the source archive leaves the runner.
 name: Seal
 
 on:
@@ -10,9 +8,6 @@ permissions:
 
 jobs:
   anchor:
-    # Only this repo anchors. A fork that enables Actions inherits the workflow,
-    # and without the guard every fork push would write an anchor row for source
-    # we did not publish.
     if: github.repository == 'letsseal/letsseal'
     runs-on: ubuntu-latest
     steps:

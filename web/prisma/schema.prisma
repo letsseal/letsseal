@@ -1,23 +1,11 @@
-// Let's Seal data model — multi-tenant document signing.
-//
-// Dev uses SQLite (zero-install). For prod, change provider to "postgresql"
-// and DATABASE_URL — no model changes required.
-
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
-  // No `url` here. Prisma 7 removed it from the schema: the connection for
-  // migrations lives in prisma.config.ts, and the runtime client is constructed
-  // with an explicit driver adapter (see lib/db.ts). The upside is that the
-  // connection string is no longer duplicated between a schema file and the
-  // environment, and the client no longer carries a bundled query engine.
 }
 
-// A business. Everything is scoped to an Organization for tenant isolation.
-// branding + signing cert are per-org so sealed docs read as *that* business.
 model Organization {
   id              String    @id @default(cuid())
   slug            String    @unique // maps to ca/out/orgs/<slug>/signing.p12
@@ -27,26 +15,13 @@ model Organization {
   accentColor     String    @default("#2563eb") // secondary/accent
   fromEmail       String?
   domain          String? // custom domain for signing links
-  // Issuer identity (anti-impersonation) lives on the BRAND (Tenant), not the entity:
-  // legally-separate entities (Inc / Ltd / GmbH) share one corporate domain, so a
-  // brand proves control once and every entity under it inherits the verified identity.
-  // See Tenant.verifiedDomain. The /d proof page reads org.tenant.verifiedDomain.
   createdAt       DateTime  @default(now())
-  // Outbound-email abuse controls (all sending shares one SES account, so a bad
-  // actor here would hurt every project on it). sendingEnabled = per-org kill
-  // switch; sendingTrusted = manual/earned lift from the low new-org daily cap.
   sendingEnabled  Boolean   @default(true)
   sendingTrusted  Boolean   @default(false)
-  // Moderation / anti-impersonation takedown. `suspended` blocks all new sealing,
-  // suppresses the verified badge, and shows a warning on every proof this org
-  // issued (integrity + time still hold — only the issuer identity is in doubt).
   status          String    @default("active") // active | suspended
   suspendedAt     DateTime?
   suspendedReason String?
 
-  // The brand/account this legal entity belongs to. One tenant, many orgs. Required:
-  // every org is created under a tenant (a fresh one for a new business, or an existing
-  // brand when adding an entity), and the backfill linked all pre-existing orgs.
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
@@ -64,23 +39,12 @@ model Organization {
   @@index([tenantId])
 }
 
-// A Tenant is the customer/brand account that sits ABOVE Organizations. One buyer
-// ("ACME Group", or an individual managing several businesses) owns one or more orgs
-// (the legal entities / signing identities). The Tenant never signs and has no cert —
-// identity + key stay pinned to the Organization. It exists for grouping, central user
-// administration, and (when enterprise) multi-entity management under one brand.
 model Tenant {
   id                String    @id @default(cuid())
   slug              String    @unique // for URLs/admin, NOT a cert selector
   name              String // "ACME Group" / the business name
   status            String    @default("active") // active | suspended
-  // Reveals the enterprise UI surface (multi-entity management, RBAC admin, invites).
-  // Off by default: the simple single-org experience most users get. Governs the
-  // management UI only; RBAC guards run regardless.
   enterprise        Boolean   @default(false)
-  // Verified issuer identity for the whole brand: a globally-unique DOMAIN the account
-  // proved control of. Every Organization under this tenant inherits it (shows the
-  // verified badge, gets a dNSName SAN in its signing cert). NULL means unverified.
   verifiedDomain    String?   @unique // e.g. "mckinsey.com", the brand's identity anchor
   domainVerifiedAt  DateTime?
   domainVerifiedVia String? // dns | email | operator
@@ -91,13 +55,6 @@ model Tenant {
   invitations   Invitation[]
 }
 
-// A PERMANENT record that a domain was verified by an account — the anti-impersonation
-// lock. Once a domain is claimed, no OTHER account (tenant) can ever verify it, even
-// after the original holder clears its verified domain. This is stronger than the
-// Organization.verifiedDomain @unique (which frees the value on clear/delete): a claim
-// survives, so an impersonator can't wait for a release and grab "google.com". The
-// same account may re-verify its own domain (or share it across its entities). Only an
-// operator can release a claim (releasedAt).
 model DomainClaim {
   id         String    @id @default(cuid())
   domain     String    @unique // normalised ASCII/punycode
@@ -110,11 +67,6 @@ model DomainClaim {
   @@index([tenantId])
 }
 
-// A pending invite for someone to join an account (tenant) or a specific entity (org).
-// orgId NULL → an account-level invite (role ∈ owner|admin|member, sets a
-// TenantMembership on accept). orgId SET → an entity invite (role ∈ admin|signer|viewer,
-// sets a Membership on that org + a base TenantMembership so they appear on the account).
-// The token is the capability: whoever holds the link and is signed in may accept.
 model Invitation {
   id          String        @id @default(cuid())
   tenantId    String
@@ -135,9 +87,6 @@ model Invitation {
   @@index([email])
 }
 
-// A user's role in a Tenant (brand/account). This is the account-level RBAC, distinct
-// from Membership (which is per-Organization). Tenant owner/admin implies org admin on
-// every org in the tenant.
 model TenantMembership {
   id        String   @id @default(cuid())
   userId    String
@@ -152,9 +101,6 @@ model TenantMembership {
   @@index([tenantId])
 }
 
-// A public report that an organisation is impersonating someone / committing fraud.
-// Anyone can file one (no account) from a proof page; the operator reviews and may
-// suspend the org. The report trail is the anti-impersonation audit record.
 model AbuseReport {
   id            String       @id @default(cuid())
   orgId         String
@@ -172,11 +118,6 @@ model AbuseReport {
   @@index([status])
 }
 
-// A pending or completed domain-control challenge (Phase 2). Proving control of a
-// globally-unique domain is how an org earns a verified issuer identity. On success
-// we set Organization.verifiedDomain/domainVerifiedVia. DNS = a TXT record under
-// _letsseal-challenge.<domain>; email = a link clicked from a controller alias
-// (admin@/postmaster@/…). Tokens are single-use and expire.
 model DomainChallenge {
   id          String       @id @default(cuid())
   orgId       String
@@ -194,8 +135,6 @@ model DomainChallenge {
   @@index([domain])
 }
 
-// One row per outbound email — powers the per-org rate limits (count rows in a
-// time window) and serves as a sending audit for reputation/complaint tracing.
 model EmailSend {
   id        String       @id @default(cuid())
   orgId     String
@@ -207,12 +146,6 @@ model EmailSend {
   @@index([orgId, createdAt])
 }
 
-// An issued credential — a branded, sealed, anchored document a business emits
-// to a named recipient (certificate, CPD, licence, insurance cert). This is
-// Tier 0: the ISSUER attests the document is genuine and unaltered; it makes no
-// claim about the recipient's identity. The seal + anchor live on a linked
-// SealedDocument (source="credential", same sha256); this row holds the
-// structured, human-readable metadata shown on the proof page.
 model Credential {
   id             String       @id @default(cuid())
   orgId          String
@@ -225,11 +158,7 @@ model Credential {
   description    String?
   issuedOn       DateTime     @default(now())
   expiresOn      DateTime?
-  // Set after sealing (sealing changes the bytes/hash). The proof link baked
-  // into the PDF is keyed on this row's id instead, like envelopes.
   sha256         String?      @unique // links to the sealed PDF → /d/<sha256>
-  // Revocation is issuer-attested mutable state (a licence lapses, a cert is
-  // withdrawn) — NOT cryptographic. Surfaced honestly as such on the proof.
   revokedAt      DateTime?
   revokedReason  String?
   createdAt      DateTime     @default(now())
@@ -237,10 +166,6 @@ model Credential {
   @@index([orgId])
 }
 
-// A programmatic credential for the hosted API (/api/v1). The full secret
-// (`sk_live_…`) is shown to the user exactly once at creation; we only store its
-// SHA-256 hash. Scoped to one business — the key *is* the tenant identity for
-// API calls, so no org_slug is needed on hosted requests.
 model ApiKey {
   id         String       @id @default(cuid())
   orgId      String
@@ -257,7 +182,6 @@ model ApiKey {
   @@index([orgId])
 }
 
-// ---- Auth (Auth.js / NextAuth) ----
 
 model User {
   id             String    @id @default(cuid())
@@ -266,15 +190,8 @@ model User {
   emailVerified  DateTime?
   image          String?
   passwordHash   String? // argon2 hash for credentials sign-in (null = OAuth-only)
-  // Signer-profile defaults — pre-fill this user's own signatures with their
-  // organizational attribution (optional; overridable per signature).
   title          String? // e.g. "Senior Director"
   department     String? // e.g. "Finance"
-  // Bumping this invalidates every session token issued before the bump, which
-  // is the only way to end a session under the JWT strategy the Credentials
-  // provider requires (there is no server-side session row to delete). Bump it
-  // on a password change, or on "sign out everywhere" after a suspected
-  // compromise. See the session callback in auth.ts.
   sessionVersion Int       @default(0)
   createdAt      DateTime  @default(now())
 
@@ -285,7 +202,6 @@ model User {
   sentInvitations   Invitation[]       @relation("SentInvitations")
 }
 
-// A user's role in a business — this is what gives one person many businesses.
 model Membership {
   id        String   @id @default(cuid())
   userId    String
@@ -334,7 +250,6 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
-// An uploaded PDF plus its reusable field layout.
 model Template {
   id        String       @id @default(cuid())
   orgId     String
@@ -349,7 +264,6 @@ model Template {
   @@index([orgId])
 }
 
-// A send-out: one document routed to one or more signers.
 model Envelope {
   id          String       @id @default(cuid())
   orgId       String
@@ -364,13 +278,6 @@ model Envelope {
   createdAt   DateTime     @default(now())
   completedAt DateTime?
   recipientAccessRevokedAt DateTime?
-  // Set when a request wins the right to seal this envelope, so two final
-  // signatures landing together cannot each produce a seal (two certificates,
-  // two anchors, two sets of emails, and a second sealed PDF nobody has a record
-  // of). A TIMESTAMP rather than an extra status value on purpose: if the process
-  // dies mid-seal, a stale claim ages out and the next attempt can take over,
-  // where a status of "sealing" would have stranded the envelope with no way for
-  // anyone to finish it. Cleared on failure, left in place once completed.
   sealingStartedAt DateTime?
 
   signers Signer[]
@@ -382,16 +289,12 @@ model Envelope {
   @@index([orgId, status])
 }
 
-// A person who must sign. email is OPTIONAL — supports in-person & no-email.
 model Signer {
   id          String    @id @default(cuid())
   envelopeId  String
   envelope    Envelope  @relation(fields: [envelopeId], references: [id])
   name        String
   email       String? // null => in-person / kiosk signer
-  // Optional organizational attribution — WHO in their org signed, e.g.
-  // title "Senior Director", department "Finance". Surfaced on the proof/
-  // completion certificate; never asserted as verified identity.
   title       String? // job role / seniority, e.g. "Senior Director"
   department  String? // e.g. "Finance", "Legal"
   kind        String    @default("remote") // remote | in_person | kiosk
@@ -401,34 +304,20 @@ model Signer {
   status      String    @default("pending") // pending|viewed|signed|declined
   invitedAt   DateTime? // when this recipient's signing invite was sent (sequential routing)
   viewedAt    DateTime? // first time this recipient opened their signing link
-  // identity binding for no-email signers:
   accessCode  String? // shared code / SMS OTP
   idPhotoPath String? // captured ID or photo of signer
   signedAt    DateTime?
-  // Chasing an unsigned document. Counted per recipient rather than per envelope
-  // because recipients are invited at different times under sequential routing,
-  // so "three days since we asked" is only meaningful per person. remindersSent
-  // is the stop condition: reminders end at REMINDER_MAX whether or not anyone
-  // signs, so a document nobody intends to sign goes quiet instead of nagging
-  // forever. lastReminderAt is what the next due date is measured from.
   remindersSent  Int       @default(0)
   lastReminderAt DateTime?
-  // Per-recipient opt-out from chasing. Some recipients never need it: the
-  // sender is often a signer on their own document, and a colleague sitting two
-  // desks away is chased in person. Turning those off is a real saving, because
-  // every reminder is an external send against a shared, reputation-bearing
-  // account. Defaults on so a document sent and forgotten is still followed up.
   remindersEnabled Boolean @default(true)
 
   fields Field[]
 
   @@index([envelopeId])
   @@index([envelopeId, status])
-  // The reminder sweep's question: which invited, unsigned recipients are due.
   @@index([status, invitedAt])
 }
 
-// A field placed on the PDF: signature box, date, text, etc.
 model Field {
   id         String    @id @default(cuid())
   templateId String?
@@ -452,14 +341,6 @@ model Field {
   @@index([templateId])
 }
 
-// Tamper-evident audit trail. Each event hashes the prior state.
-//
-// `seq` is the chain position, not `createdAt`. Two events written in the same
-// millisecond (or with the same clock value under any precision) have no defined
-// order by timestamp, so ordering the chain on time made both the append and the
-// verify non-deterministic. seq is assigned inside the same serialized
-// transaction that computes the hash, so the chain is total-ordered by
-// construction and re-derives identically forever.
 model AuditEvent {
   id         String   @id @default(cuid())
   envelopeId String
@@ -473,17 +354,10 @@ model AuditEvent {
   hash       String
   createdAt  DateTime @default(now())
 
-  // Unique, not merely indexed: the database is what makes a concurrent append
-  // impossible rather than merely unlikely. Two racing writers computing the same
-  // seq means the loser's INSERT fails and retries against the new tip, instead
-  // of both committing and silently breaking the chain for good.
   @@unique([envelopeId, seq])
   @@index([envelopeId, createdAt])
 }
 
-// A standalone Bitcoin timestamp for an arbitrary file's SHA-256 — the
-// "anchor anything" primitive. Not tied to a document/envelope: anyone can
-// timestamp a hash (dataset, release, evidence, backup) and get a proof page.
 model Anchor {
   id             String   @id @default(cuid())
   sha256         String   @unique
@@ -498,13 +372,6 @@ model Anchor {
   @@index([anchorState, createdAt])
 }
 
-// The public, append-only Merkle transparency log (RFC 6962 — the same standard
-// Certificate Transparency and sigstore's Rekor use). Every hosted seal, of ANY
-// form (PAdES, C2PA, XML-DSig, S/MIME, detached, blob), appends exactly one leaf,
-// so anyone can prove a seal is IN the log (inclusion proof) and that the log
-// never rewrote history (consistency proof). Leaves are ordered by `idx`; the
-// tree position of a row is its ordinal in that ordering (gaps in idx, if a txn
-// rolls back, are harmless). leafHash = SHA256(0x00 || canonical-json payload).
 model LogEntry {
   idx       Int      @id @default(autoincrement()) // monotonic; tree order
   leafHash  String   @unique // hex SHA256(0x00 || payload)
@@ -516,9 +383,6 @@ model LogEntry {
   @@index([sha256])
 }
 
-// A Signed Tree Head: authenticates the Merkle root at a given tree size with the
-// log key, and (once anchored) commits that root to Bitcoin via OpenTimestamps —
-// so the log's own integrity is independently, publicly verifiable.
 model TreeHead {
   id          String   @id @default(cuid())
   treeSize    Int // number of leaves covered
@@ -532,60 +396,30 @@ model TreeHead {
   @@index([treeSize])
 }
 
-// The final sealed PDF — the source of truth for the verification portal.
 model SealedDocument {
   id             String        @id @default(cuid())
-  // Envelope-sealed docs link an envelope; API-sealed (hosted) docs link an org
-  // directly and carry their own title. Exactly one of these is set.
   envelopeId     String?       @unique
   envelope       Envelope?     @relation(fields: [envelopeId], references: [id])
   orgId          String?
   org            Organization? @relation(fields: [orgId], references: [id])
   source         String        @default("envelope") // envelope | api
   title          String? // hosted docs only (envelopes carry their own title)
-  // Whether we retain the document BYTES. Default false = ephemeral: we deliver
-  // the sealed PDF (download/email) and keep only the proof (hash + .ots + this
-  // row). retain=true is the paid "Vault" convenience — we hold the bytes for
-  // later re-download. Verification/authenticity never depend on this; the proof
-  // is kept forever either way. When false, pdfPath may point at nothing.
   retain         Boolean       @default(false)
-  // The seal itself: PDFs carry it embedded (PAdES) in the stored pdfPath; any
-  // other artifact carries it detached (CAdES/CMS) in detachedSig, and has no PDF.
   sealType       String        @default("pades") // pades (embedded) | detached (CAdES .sig)
   pdfPath        String? // present for pades seals; null for detached
   detachedSig    String? // base64 detached CMS signature, present for detached seals
-  // The digest the /verify portal matches against. NOT globally unique: two
-  // different businesses can legitimately seal the same bytes (a public release
-  // artifact attested by its publisher and by a downstream auditor is the point
-  // of the supply-chain lane), and each is a real, separately-signed seal.
-  //
-  // Uniqueness therefore sits on (orgId, sha256, sealType): keying a seal on the
-  // digest alone would collapse two issuers onto one row, and sidecars keyed the
-  // same way would collide on disk, pairing one issuer's signature with another's
-  // certificate. Sidecars are scoped to the record id for the same reason.
   sha256         String
   proofCode      String?       @unique // short human-typable code -> verify.letsseal.org/v/<code>
   certCN         String
-  // Identity seals (sealType="identity") bind a third-party-verified email. We do
-  // NOT verify identity ourselves; these record which provider vouched, for the /d
-  // attribution ("verified via google"). Null for every non-identity seal form.
   oidcProvider   String? // google | github | microsoft | ...
   oidcIssuer     String? // the OIDC issuer URL that verified the signer
   sealedAt       DateTime      @default(now())
-  // Decentralized anchor (proof of existence + date). Bitcoin via OpenTimestamps
-  // is the live provider; the field is provider-agnostic for future ledgers.
   otsProof       String? // base64 proof blob (for Bitcoin, the .ots proof)
   anchorState    String        @default("none") // none | pending | confirmed
   anchorProvider String        @default("bitcoin") // which decentralized ledger anchored this
   btcBlock       Int? // ledger reference (Bitcoin block height) once confirmed
 
-  // One seal per (business, digest, form). Re-sealing the same artifact the same
-  // way is still idempotent; a different business, or a different seal form, is a
-  // distinct seal with its own row, proof code and sidecars.
-  // Envelope-sealed rows carry a null orgId and are constrained by envelopeId.
   @@unique([orgId, sha256, sealType])
-  // The public proof lookup: /d/<sha>, /api/verify and the anchor download all
-  // resolve a digest to its seal(s), so this stays the hot read path.
   @@index([sha256])
   @@index([orgId, sealedAt])
   @@index([anchorState, sealedAt])

@@ -198,8 +198,7 @@ def verify_detached(file_path, sig_path, at_time=None, timeout=30):
     signature alone (valid) and the chain to the root (trusted).
 
     Cert validity is checked at `at_time` (unix seconds, the anchor's proven
-    block time when supplied), else at the current time. This replaces the old
-    blanket time bypass, which let an expired or leaked leaf validate forever."""
+    block time when supplied), else at the current time."""
     with tempfile.NamedTemporaryFile("wb", suffix=".pem", delete=False) as rf:
         rf.write(root_pem())
         root = rf.name

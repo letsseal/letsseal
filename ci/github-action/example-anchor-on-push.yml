@@ -1,12 +1,3 @@
-# Anchor every push on the public ledger, with Let's Seal.
-#
-# Drop this in at .github/workflows/seal.yml. No secrets, no account, no setup.
-# On every push it sends only the SHA-256 of your source archive (an opaque
-# hash, and nothing else) and gets back a permanent, publicly verifiable
-# timestamp on the blockchain. Your code never leaves the runner.
-#
-# Works in any repository, public or private, on any account. To point it at a
-# self-hosted instance, set a repo variable LETSSEAL_APP to your base URL.
 name: Seal
 
 on:

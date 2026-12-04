@@ -1,30 +1,13 @@
 #!/usr/bin/env bash
-# Regenerate the language clients from openapi.json.
-#
-# Philosophy: the API is the product. These clients are GENERATED, not
-# hand-maintained — regenerate them whenever the contract changes. The two
-# hand-crafted hero SDKs (ts/, python/) are the exception and live outside this.
-#
-# Requires: Java 8+ and npx (uses @openapitools/openapi-generator-cli).
-# The generator version is pinned in openapitools.json to 5.4.0 (the last release
-# that runs on Java 8). If you have a modern JDK (11+), bump it there to 7.x for
-# newer client styling (e.g. Java `native` HttpClient, .NET 8) — the flags below
-# note the swaps.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/generated"
 
-# Generator 5.4.0 (last Java-8 build) reads only OpenAPI 3.0; FastAPI emits 3.1.
-# Down-convert to a throwaway 3.0 spec. On a modern JDK + generator 7.x, set
-# spec="$here/openapi.json" and delete this line.
 spec="$here/.openapi-3.0.json"
 python3 "$here/to30.py" "$here/openapi.json" "$spec"
 
 gen() { (cd "$here" && npx --yes @openapitools/openapi-generator-cli generate -i "$spec" "$@"); }
 
-# Let's Seal is Apache-2.0. openapi-generator ignores info.license for the
-# per-language manifest and defaults to "Unlicense", so the license is set
-# explicitly per generator (property name differs by generator).
 echo ">> Go"
 gen -g go -o "$out/go" \
   --additional-properties=packageName=letsseal,isGoSubmodule=false,structPrefix=true,enumClassPrefix=true
@@ -45,8 +28,6 @@ echo ">> C#"    # csharp-netcore is the modern generator on 5.x; -> -g csharp + 
 gen -g csharp-netcore -o "$out/csharp" \
   --additional-properties=library=httpclient,packageName=LetsSeal.Client,targetFramework=net5.0,licenseId=Apache-2.0
 
-# The PHP generator (5.4.0) ignores licenseName and hardcodes "unlicense" in
-# composer.json — normalise it to Apache-2.0 to match every other client.
 if [ -f "$out/php/composer.json" ]; then
   python3 - "$out/php/composer.json" <<'PY'
 import json, sys

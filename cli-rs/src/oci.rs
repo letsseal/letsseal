@@ -28,9 +28,7 @@ application/vnd.docker.distribution.manifest.list.v2+json";
 pub fn sha256_digest(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
-    // hex::encode rather than the {:x} formatter: sha2 0.11 returns an Array
-    // that no longer implements LowerHex. Same bytes, same string, and it
-    // matches how main.rs already renders a digest.
+    // Encode the SHA-256 bytes as lowercase hexadecimal for an OCI digest.
     format!("sha256:{}", hex::encode(h.finalize()))
 }
 

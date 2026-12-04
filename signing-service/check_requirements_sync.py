@@ -7,15 +7,9 @@ Two files describe this service's dependencies and they serve different jobs:
   requirements.txt   the direct dependencies, as a human states them
   requirements.lock  every dependency including transitives, fully pinned
 
-CI and deploy.sh both install from the LOCK, because the process that holds the
-CA and signing keys should not pick up a different dependency tree on a restart.
-That is correct, and it has a sharp edge: a bump applied only to
-requirements.txt changes nothing that ever runs. Dependabot updates exactly that
-file and cannot regenerate a `pip freeze` lock, so a dependency PR would go green
-having tested the OLD pins, merge, and quietly do nothing while the two files
-drifted apart.
-
-This turns that silence into a failure. Run it from signing-service/:
+CI and deploy.sh install the pinned tree from requirements.lock. Update that
+lock whenever a direct dependency pin changes in requirements.txt, including
+Dependabot updates. CI rejects mismatches. Run from signing-service/:
 
     python3 check_requirements_sync.py
 

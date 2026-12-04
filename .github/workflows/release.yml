@@ -1,6 +1,3 @@
-# Tagged releases contain a source digest anchor, native binaries and Python SDK archives.
-# Manual runs rehearse builds without publishing a release.
-# Release signatures are published separately. See docs/release-signing.md.
 name: Release
 
 on:

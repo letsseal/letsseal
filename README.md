@@ -213,7 +213,17 @@ The engine is fully self hostable and carries no hosted only code paths. A singl
 
 ## Self-host
 
-Run the whole thing yourself, under your own certificate authority.
+Run the whole thing yourself, under your own certificate authority. Verifiers
+pin the root certificate through your verification portal. Keep the signing
+service bound to localhost because it holds signing keys.
+
+`ca/setup-ca.sh` writes the following files under `ca/out/` by default:
+
+- `root-ca.key` and `root-ca.crt` hold the offline root key and certificate.
+- `intermediate.key` and `intermediate.crt` hold the online signing intermediate.
+- `chain.pem` carries the intermediate and root certificates for sealed PDFs.
+- `orgs/<slug>/signing.key`, `signing.crt` and `signing.p12` hold each
+  organisation's key, certificate and PKCS#12 bundle for the signer.
 
 ```bash
 git clone https://github.com/letsseal/letsseal.git && cd letsseal

@@ -45,7 +45,7 @@ suite("bumping the version invalidates tokens issued before it", async () => {
   }
 });
 
-suite("tokens minted before this feature existed keep working", async () => {
+suite("tokens without a session version claim default to version zero", async () => {
   const { db, user } = await newUser();
   const { sessionIsCurrent } = await import("../lib/session.ts");
   try {

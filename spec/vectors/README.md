@@ -132,11 +132,8 @@ issued vector 003 and is included so the failure is reproducible. Vector 013 is
 signed under an intermediate that chains to `root.crt`, carried in the signature
 itself, so no extra file is needed to build the path.
 
-Both roots are throwaway CAs generated with the suite, never the published Let's
-Seal root. Publishing fixtures under the real root would ask the world to trust a
-test artifact, and an implementer needs an anchor they can point their own verifier
-at. Private keys stay out of the repository; the publication gate rejects any file
-matching a key pattern.
+Both roots are dedicated fixture CAs. Use the fixture root to verify the suite.
+Keep fixture private keys in the local `.keys/` directory.
 
 ## Regenerating
 
@@ -147,9 +144,8 @@ matching a key pattern.
 The suite's CA is reused when its key is still in `.keys/`, so the trust anchor you
 pinned survives a regeneration. Vector bytes do move: PAdES output varies on every
 run from the certificate serial and the ECDSA nonce, so the anchor is the part that
-holds and the digests are not reproducible by construction. Run `run.py` afterwards,
-and if a required verdict moved, work out why before committing: either the
-expectation was wrong or something regressed.
+holds and the digests are not reproducible by construction. Run `run.py` to
+check each required verdict against the regenerated fixtures.
 
 ## Coverage
 
