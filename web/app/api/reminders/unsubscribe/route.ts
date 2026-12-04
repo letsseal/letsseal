@@ -4,7 +4,7 @@ import { appendAudit } from "@/lib/audit";
 
 async function unsubscribe(token: string): Promise<"ok" | "unknown" | "already"> {
   const signer = await db.signer.findUnique({
-    where: { token },
+    where: { token, envelope: { status: { not: "voided" }, recipientAccessRevokedAt: null } },
     select: { id: true, name: true, email: true, envelopeId: true, remindersEnabled: true },
   });
   if (!signer) return "unknown";
@@ -43,6 +43,8 @@ export async function GET(req: Request): Promise<Response> {
   );
 
   if (!safe) return page("<h1>Reminders</h1><p>This link is missing its code.</p>");
+  const available = await db.signer.count({ where: { token, envelope: { status: { not: "voided" }, recipientAccessRevokedAt: null } } });
+  if (!available) return new Response("Document unavailable.", { status: 404, headers: { "Cache-Control": "no-store" } });
   return page(
     `<h1>Stop reminder emails?</h1>
      <p>You will stop receiving reminders about this document. Your signing link

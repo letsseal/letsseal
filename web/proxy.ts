@@ -4,8 +4,18 @@ import type { NextRequest } from "next/server";
 const APEX = "letsseal.org";
 const VERIFY_HOST = "verify.letsseal.org";
 const APP_HOST = "app.letsseal.org";
+const CANONICAL_HOSTS = new Set([
+  APEX,
+  VERIFY_HOST,
+  APP_HOST,
+  "letsseal.com",
+  "www.letsseal.com",
+  "letseal.org",
+  "www.letseal.org",
+  "www.letsseal.org",
+]);
 
-const VERIFY_PREFIXES = ["/verify", "/d/", "/report", "/api", "/_next", "/favicon", "/robots", "/sitemap", "/icon", "/trusted_root", "/revocations", "/invite"];
+const VERIFY_PREFIXES = ["/verify", "/d/", "/report", "/api", "/_next", "/favicon", "/robots", "/sitemap", "/icon", "/trusted_root", "/trust-metadata", "/revocations", "/invite"];
 const ALIAS_HOSTS = new Set([
   "letsseal.com",
   "www.letsseal.com",
@@ -14,7 +24,7 @@ const ALIAS_HOSTS = new Set([
   "www.letsseal.org",
 ]);
 
-const SHARED_PREFIXES = ["/site", "/verify", "/d/", "/report", "/api", "/_next", "/favicon", "/robots", "/sitemap", "/llms", "/SPEC", "/trusted_root", "/revocations", "/invite", "/bimi"];
+const SHARED_PREFIXES = ["/site", "/verify", "/d/", "/report", "/api", "/_next", "/favicon", "/robots", "/sitemap", "/llms", "/SPEC", "/trusted_root", "/trust-metadata", "/revocations", "/invite", "/bimi"];
 
 function cspStrict(nonce: string): string {
   return baseCsp(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`);
@@ -78,9 +88,33 @@ function csrfViolation(request: NextRequest): boolean {
   return originHost !== host;
 }
 
-export function proxy(request: NextRequest) {
+const notFound = () =>
+  new NextResponse("Not found", { status: 404, headers: { "content-type": "text/plain" } });
+
+function normaliseHost(raw: string): string | null {
+  const match = /^([a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?\.?)(?::([0-9]{1,5}))?$/.exec(raw);
+  if (!match) return null;
+  if (match[2] && (Number(match[2]) < 1 || Number(match[2]) > 65535)) return null;
+  const host = match[1].toLowerCase().replace(/\.$/, "");
+  if (host.length > 253 || host.split(".").some((label) =>
+    label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) return null;
+  return host;
+}
+
+function requestHost(raw: string | null): string | null {
+  if (!raw) return null;
+  const host = normaliseHost(raw);
+  if (!host) return null;
+  if (CANONICAL_HOSTS.has(host)) return host;
+  if (process.env.NODE_ENV !== "production" && (host === "localhost" || host === "127.0.0.1")) return host;
+  const extra = (process.env.APP_ALLOWED_HOSTS ?? "").split(",").map((value) => normaliseHost(value.trim()));
+  return extra.includes(host) ? host : null;
+}
+
+export async function proxy(request: NextRequest) {
   const url = request.nextUrl;
-  const host = (request.headers.get("host") || "").toLowerCase().split(":")[0];
+  const host = requestHost(request.headers.get("host"));
+  if (!host) return notFound();
   const nonce = btoa(crypto.randomUUID());
   const strict = !isStaticPage(host, url.pathname);
   const sec: Sec = { csp: strict ? cspStrict(nonce) : cspLegacy(), strict, nonce };
@@ -96,9 +130,8 @@ export function proxy(request: NextRequest) {
   if (host === VERIFY_HOST) {
     const p = url.pathname;
     if (p === "/" || p === "/verify") {
-      const rewritten = url.clone();
+      const rewritten = new URL(request.url);
       rewritten.pathname = "/verify";
-      rewritten.protocol = "http:"; 
       return withSecurity(request, sec, NextResponse.rewrite(rewritten));
     }
     const belongsHere = VERIFY_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
@@ -110,9 +143,8 @@ export function proxy(request: NextRequest) {
 
   if (host === APP_HOST) {
     if (url.pathname === "/") {
-      const rewritten = url.clone();
+      const rewritten = new URL(request.url);
       rewritten.pathname = "/app";
-      rewritten.protocol = "http:"; 
       return withSecurity(request, sec, NextResponse.rewrite(rewritten, strict ? { request: { headers: reqHeaders(request, sec) } } : undefined));
     }
     return withSecurity(request, sec);
@@ -122,9 +154,8 @@ export function proxy(request: NextRequest) {
     const p = url.pathname;
     const isShared = SHARED_PREFIXES.some((pre) => p === pre || p.startsWith(pre));
     if (!isShared) {
-      const rewritten = url.clone();
+      const rewritten = new URL(request.url);
       rewritten.pathname = p === "/" ? "/site" : `/site${p}`;
-      rewritten.protocol = "http:";
       return withSecurity(request, sec, NextResponse.rewrite(rewritten));
     }
   }
@@ -133,5 +164,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/:path*"],
 };

@@ -55,7 +55,18 @@ test("X-Forwarded-For takes the LAST hop, the one our own proxy appended", async
 
 test("non-IP header values never become a bucket key or an audit entry", async () => {
   await withProxy("xrealip", (clientIp) => {
-    for (const bad of ["not-an-ip", "'; DROP TABLE", "", "  ", "999.999.999.999", "1.2.3", "a".repeat(500)]) {
+    for (const bad of [
+      "not-an-ip",
+      "'; DROP TABLE",
+      "",
+      "  ",
+      "999.999.999.999",
+      "1.2.3",
+      "::::",
+      "a:b",
+      "2001:db8::1::2",
+      "a".repeat(500),
+    ]) {
       assert.equal(clientIp(headersOf({ "x-real-ip": bad })), "local", `rejected: ${JSON.stringify(bad)}`);
     }
   });
@@ -66,6 +77,14 @@ test("real IPv4 and IPv6 literals are accepted", async () => {
     for (const good of ["1.2.3.4", "255.255.255.255", "0.0.0.0", "::1", "2001:db8::1", "[2001:db8::1]"]) {
       assert.notEqual(clientIp(headersOf({ "x-real-ip": good })), "local", `accepted: ${good}`);
     }
+  });
+});
+
+test("equivalent IPv6 spellings have one canonical bucket and audit value", async () => {
+  await withProxy("cloudflare", (clientIp) => {
+    assert.equal(clientIp(headersOf({ "cf-connecting-ip": "2001:0db8:0:0::1" })), "2001:db8::1");
+    assert.equal(clientIp(headersOf({ "cf-connecting-ip": "[2001:db8::1]" })), "2001:db8::1");
+    assert.equal(clientIp(headersOf({ "cf-connecting-ip": "::ffff:192.0.2.1" })), "::ffff:c000:201");
   });
 });
 

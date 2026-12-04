@@ -25,7 +25,14 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="$HERE/out"
+OUT="${LETSSEAL_CA_DIR:-$HERE/out}"
+CA_POLICY_EPOCH="${LETSSEAL_CA_POLICY_EPOCH:-1}"
+case "$CA_POLICY_EPOCH" in
+  1) CA_CURVE=prime256v1; CA_DIGEST=-sha256; CA_NAME_SUFFIX="" ;;
+  2) CA_CURVE=secp384r1; CA_DIGEST=-sha384; CA_NAME_SUFFIX=" (Epoch 2)" ;;
+  *) echo "Unsupported CA policy epoch" >&2; exit 1 ;;
+esac
+EPOCH_FILE="$OUT/ca-policy-epoch"
 DAYS_ROOT=7300      # 20y
 DAYS_INT=3650       # 10y
 DAYS_ORG=1825       # 5y
@@ -49,29 +56,72 @@ _serial() {
   printf '0x00%s' "$(openssl rand -hex 15)"
 }
 
+_require_ca_curve() {
+  local detail
+  detail="$(openssl ec -pubin -check -text -noout 2>/dev/null)" &&
+    [[ "$detail"$'\n' == *$'\n'"ASN1 OID: $CA_CURVE"$'\n'* ]] || {
+    if [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+      echo "Policy epoch 2 requires a valid P-384 key" >&2
+    else
+      echo "Policy epoch 1 requires a valid prime256v1 key" >&2
+    fi
+    return 1
+  }
+}
+
+_check_ca_epoch() {
+  if [[ -e "$EPOCH_FILE" || -L "$EPOCH_FILE" ]]; then
+    [[ -f "$EPOCH_FILE" && ! -L "$EPOCH_FILE" && "$(< "$EPOCH_FILE")" == "$CA_POLICY_EPOCH" ]] || {
+      echo "CA directory does not match the configured policy epoch" >&2
+      return 1
+    }
+  elif [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+    echo "CA directory has no epoch 2 marker" >&2
+    return 1
+  fi
+  openssl x509 -in "$OUT/root-ca.crt" -pubkey -noout | _require_ca_curve
+  if [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+    openssl x509 -in "$OUT/intermediate.crt" -pubkey -noout | _require_ca_curve
+    openssl verify -CAfile "$OUT/root-ca.crt" "$OUT/intermediate.crt" >/dev/null
+  fi
+}
+
 init_ca() {
-  mkdir -p "$OUT"
+  if [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+    if [[ -z "${LETSSEAL_CA_DIR:-}" ]]; then
+      echo "Epoch 2 requires LETSSEAL_CA_DIR to name a new directory" >&2
+      exit 1
+    fi
+    mkdir -m 700 -- "$OUT"
+    printf '2\n' > "$EPOCH_FILE"
+  else
+    mkdir -p "$OUT"
+    if [[ -e "$EPOCH_FILE" || -L "$EPOCH_FILE" ]]; then
+      echo "CA directory already has an epoch marker" >&2
+      exit 1
+    fi
+  fi
   if [[ -f "$OUT/root-ca.crt" ]]; then
     echo "Root CA already exists at $OUT/root-ca.crt — refusing to overwrite." >&2
     exit 1
   fi
 
   echo "==> Root CA"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/root-ca.key"
-  openssl req -x509 -new -nodes -key "$OUT/root-ca.key" -sha256 -days "$DAYS_ROOT" \
+  openssl ecparam -name "$CA_CURVE" -genkey -noout -out "$OUT/root-ca.key"
+  openssl req -x509 -new -nodes -key "$OUT/root-ca.key" "$CA_DIGEST" -days "$DAYS_ROOT" \
     -out "$OUT/root-ca.crt" \
-    -subj "/CN=Let's Seal Root CA/O=Let's Seal/C=GB" \
+    -subj "/CN=Let's Seal Root CA$CA_NAME_SUFFIX/O=Let's Seal/C=GB" \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign"
 
   echo "==> Intermediate CA"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/intermediate.key"
+  openssl ecparam -name "$CA_CURVE" -genkey -noout -out "$OUT/intermediate.key"
   openssl req -new -key "$OUT/intermediate.key" \
     -out "$OUT/intermediate.csr" \
-    -subj "/CN=Let's Seal Intermediate CA/O=Let's Seal/C=GB"
+    -subj "/CN=Let's Seal Intermediate CA$CA_NAME_SUFFIX/O=Let's Seal/C=GB"
   openssl x509 -req -in "$OUT/intermediate.csr" \
     -CA "$OUT/root-ca.crt" -CAkey "$OUT/root-ca.key" -set_serial "$(_serial)" \
-    -out "$OUT/intermediate.crt" -days "$DAYS_INT" -sha256 \
+    -out "$OUT/intermediate.crt" -days "$DAYS_INT" "$CA_DIGEST" \
     -extfile <(printf "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n")
 
   cat "$OUT/intermediate.crt" "$OUT/root-ca.crt" > "$OUT/chain.pem"
@@ -111,13 +161,16 @@ _profile_ext() {
 sign_csr() {
   local id="$1" csr="$2" profile="${3:-document}" cn="${4:-$1}" subdir="${5:-certs}"
   [[ -f "$OUT/intermediate.crt" ]] || { echo "No intermediate CA. Run 'init' first." >&2 ; exit 1 ; }
+  if [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+    openssl req -in "$csr" -pubkey -noout | _require_ca_curve
+  fi
   _reject_dn_meta "$cn"
   local ext ; ext="$(_profile_ext "$profile")" || { echo "unknown profile: $profile (document|code|data)" >&2 ; exit 1 ; }
   local dir="$OUT/$subdir/$id" ; mkdir -p "$dir"
   echo "==> Signing CSR '$id' (profile: $profile, pinned CN: $cn)"
   openssl x509 -req -in "$csr" -subj "/CN=$cn/O=Let's Seal/C=GB" \
     -CA "$OUT/intermediate.crt" -CAkey "$OUT/intermediate.key" -set_serial "$(_serial)" \
-    -out "$dir/signing.crt" -days "$DAYS_ORG" -sha256 \
+    -out "$dir/signing.crt" -days "$DAYS_ORG" "$CA_DIGEST" \
     -extfile <(printf "%s" "$ext")
   echo "==> Wrote $dir/signing.crt"
 }
@@ -139,9 +192,12 @@ issue_cert() {
   # newly-verified domain SAN) keeps the org's key — and thus its identity —
   # stable. Only generate a fresh key on first issue.
   if [[ -f "$dir/$base.key" ]]; then
+    if [[ "$CA_POLICY_EPOCH" == 2 ]]; then
+      openssl pkey -in "$dir/$base.key" -pubout | _require_ca_curve
+    fi
     echo "    (reusing existing key $dir/$base.key)"
   else
-    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/$base.key"
+    openssl ecparam -name "$CA_CURVE" -genkey -noout -out "$dir/$base.key"
   fi
   # -utf8: treat the -subj bytes as UTF-8. Without it openssl reads them as Latin-1,
   # so a name with non-ASCII (e.g. a curly apostrophe) is double-encoded into the
@@ -149,7 +205,7 @@ issue_cert() {
   openssl req -new -utf8 -key "$dir/$base.key" -out "$dir/$base.csr" -subj "/CN=$subject/O=$subject/C=GB"
   openssl x509 -req -in "$dir/$base.csr" \
     -CA "$OUT/intermediate.crt" -CAkey "$OUT/intermediate.key" -set_serial "$(_serial)" \
-    -out "$dir/$base.crt" -days "$DAYS_ORG" -sha256 \
+    -out "$dir/$base.crt" -days "$DAYS_ORG" "$CA_DIGEST" \
     -extfile <(printf "%s" "$ext")
   openssl pkcs12 -export -out "$dir/$base.p12" \
     -inkey "$dir/$base.key" -in "$dir/$base.crt" \
@@ -179,15 +235,15 @@ identity_init() {
     exit 1
   fi
   echo "==> Identity intermediate CA"
-  openssl ecparam -name prime256v1 -genkey -noout -out "$OUT/identity-ca.key"
+  openssl ecparam -name "$CA_CURVE" -genkey -noout -out "$OUT/identity-ca.key"
   openssl req -new -key "$OUT/identity-ca.key" \
     -out "$OUT/identity-ca.csr" \
-    -subj "/CN=Let's Seal Identity CA/O=Let's Seal/C=GB"
+    -subj "/CN=Let's Seal Identity CA$CA_NAME_SUFFIX/O=Let's Seal/C=GB"
   # pathlen:0 → it can only sign leaves. EKU (non-critical) constrains issued
   # identity to email/code so a leaked identity key can't mint TLS/other certs.
   openssl x509 -req -in "$OUT/identity-ca.csr" \
     -CA "$OUT/root-ca.crt" -CAkey "$OUT/root-ca.key" -set_serial "$(_serial)" \
-    -out "$OUT/identity-ca.crt" -days "$DAYS_INT" -sha256 \
+    -out "$OUT/identity-ca.crt" -days "$DAYS_INT" "$CA_DIGEST" \
     -extfile <(printf "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\nextendedKeyUsage=1.3.6.1.5.5.7.3.4,codeSigning\n")
   cat "$OUT/identity-ca.crt" "$OUT/root-ca.crt" > "$OUT/identity-chain.pem"
   local dir="$OUT/certs/_identity" ; mkdir -p "$dir"
@@ -351,6 +407,9 @@ PYEOF
 }
 
 cmd="${1:-}"
+case "$cmd" in
+  identity-init|org|reissue-org|org-code|cert|sign-csr) _check_ca_epoch ;;
+esac
 case "$cmd" in
   init)         init_ca ;;
   identity-init) identity_init ;;

@@ -302,26 +302,55 @@ def check_revocation(serials, source, sealed_at=None):
         return "unchecked", None
     try:
         if source.startswith("http://") or source.startswith("https://"):
-            with urllib.request.urlopen(source, timeout=15) as fh:
-                doc = json.load(fh)
+            req = urllib.request.Request(source, headers={"User-Agent": _USER_AGENT})
+            with urllib.request.urlopen(req, timeout=15) as fh:
+                raw = fh.read(_MAX_REVOCATIONS_BYTES + 1)
+            if len(raw) > _MAX_REVOCATIONS_BYTES:
+                return "unchecked", None
+            doc = json.loads(raw)
         else:
-            with open(source) as fh:
-                doc = json.load(fh)
+            with open(source, "rb") as fh:
+                raw = fh.read(_MAX_REVOCATIONS_BYTES + 1)
+            if len(raw) > _MAX_REVOCATIONS_BYTES:
+                return "unchecked", None
+            doc = json.loads(raw)
     except Exception:
+        return "unchecked", None
+    if not isinstance(doc, dict):
         return "unchecked", None
 
     if doc.get("signature") is not None and not _revocation_list_authentic(doc):
         return "unchecked", None
 
+    entries = doc.get("revoked")
+    if not isinstance(entries, list):
+        return "unchecked", None
+
+    for e in entries:
+        if not isinstance(e, dict):
+            return "unchecked", None
+        if (not isinstance(e.get("serial", ""), str)
+                or not isinstance(e.get("reason", ""), str)
+                or not isinstance(e.get("revoked_at"), (str, type(None)))):
+            return "unchecked", None
+
     cleared = None
-    for e in doc.get("revoked", []):
-        if str(e.get("serial", "")).lower().lstrip("0") not in want:
+    for e in entries:
+        serial = e.get("serial", "")
+        if serial.lower().lstrip("0") not in want:
             continue
-        if _reaches_this_seal(e, sealed_at):
+        reaches = _reaches_this_seal(e, sealed_at)
+        if reaches is None:
+            return "unchecked", None
+        if reaches:
             return "revoked", e
         cleared = e
     return "checked-clear", cleared
 
+
+_USER_AGENT = "seal-verify/1.1 (+https://letsseal.org/standard)"
+
+_MAX_REVOCATIONS_BYTES = 32 * 1024 * 1024
 
 _REVOCATIONS_TAG = b"letsseal.revocations.v1\n"
 
@@ -367,24 +396,21 @@ def _revocation_list_authentic(doc):
         cert_pem = doc.get("logCert") or ""
         cert = _x509.load_pem_x509_certificate(cert_pem.encode())
 
-        with tempfile.NamedTemporaryFile("wb", suffix=".pem", delete=False) as rf:
-            rf.write(root_pem())
-            root = rf.name
-        with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as cf:
-            cf.write(doc.get("logChain") or "")
-            chain = cf.name
-        with tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False) as lf:
-            lf.write(cert_pem)
-            leaf = lf.name
-        try:
+        with tempfile.TemporaryDirectory(prefix="seal-revocation-") as work:
+            root = os.path.join(work, "root.pem")
+            chain = os.path.join(work, "chain.pem")
+            leaf = os.path.join(work, "leaf.pem")
+            with open(root, "wb") as rf:
+                rf.write(root_pem())
+            with open(chain, "w") as cf:
+                cf.write(doc.get("logChain") or "")
+            with open(leaf, "w") as lf:
+                lf.write(cert_pem)
             r = subprocess.run(["openssl", "verify", "-CAfile", root,
                                 "-untrusted", chain, leaf],
                                capture_output=True, text=True, timeout=15)
             if r.returncode != 0:
                 return False
-        finally:
-            for p in (root, chain, leaf):
-                os.unlink(p)
 
         pub = cert.public_key()
         if not isinstance(pub, _ec.EllipticCurvePublicKey):
@@ -406,11 +432,20 @@ def _reaches_this_seal(entry, sealed_at):
     standing (C-41), and the evidence for `sealed_at` is a confirmed anchor (C-42):
     with no proven moment the date claim rests on nothing, so the entry reaches this
     seal. A reason not on either list is handled as a compromise (C-43).
+
+    Returns True (reaches), False (does not), or None where the entry cannot be
+    read at all. None is a third answer on purpose: an entry whose `reason` or
+    `revoked_at` is the wrong JSON type says nothing either way, and the caller
+    reports `unchecked` rather than guessing. Guessing True would let a malformed
+    entry condemn a seal, and guessing False would let one clear it.
     """
-    reason = str(entry.get("reason", "")).lower()
+    reason = entry.get("reason", "")
+    revoked_at = entry.get("revoked_at")
+    if not isinstance(reason, str) or not isinstance(revoked_at, (str, type(None))):
+        return None
+    reason = reason.lower()
     if reason in _UNCONDITIONAL or reason not in _ORDERLY:
         return True
-    revoked_at = entry.get("revoked_at")
     if not sealed_at or not revoked_at:
         return True
     try:

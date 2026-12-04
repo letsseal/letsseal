@@ -363,6 +363,7 @@ model Envelope {
   pdfPath     String // working copy being filled in
   createdAt   DateTime     @default(now())
   completedAt DateTime?
+  recipientAccessRevokedAt DateTime?
   // Set when a request wins the right to seal this envelope, so two final
   // signatures landing together cannot each produce a seal (two certificates,
   // two anchors, two sets of emails, and a second sealed PDF nobody has a record
@@ -589,3 +590,4 @@ model SealedDocument {
   @@index([orgId, sealedAt])
   @@index([anchorState, sealedAt])
 }
+

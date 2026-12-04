@@ -26,6 +26,34 @@ export default async function TrustPage() {
       />
 
       <section className="border-b border-stone-200">
+        <Container className="py-12 sm:py-14">
+          <Eyebrow>Planned change</Eyebrow>
+          <H2 className="mt-3.5">Moving to post-quantum signatures</H2>
+          <div className="mt-4 max-w-2xl space-y-4 text-[15px] leading-relaxed text-stone-600">
+            <p>
+              The migration is pending. We will publish the ceremony date and confirm when the new policy takes effect.
+              Under the new policy, native verification will require both an ML-DSA-87 signature and a P-384 signature.
+            </p>
+            <p>
+              We will offer a separate P-384 chain for tools such as Adobe Acrobat, cosign and C2PA
+              verifiers until the end of 2028 or until the tool supports ML-DSA, whichever comes first.
+              Where only P-384 is checked, the result will say &ldquo;classical signature only&rdquo;.
+            </p>
+            <p>
+              An older seal keeps its issuer attribution only if its own proof or our archival
+              record shows that the signature evidence existed by the cutoff block on the public ledger.
+              The cutoff is the Bitcoin block that confirms the enriched archival record.
+              A timestamp can still be checked independently. When the timestamp verifies and the
+              issuer cannot be established, the result will use this wording.
+            </p>
+            <blockquote className="border-l-2 border-blue-600 pl-4">
+              The timestamp is verified. Who issued this seal can no longer be confirmed cryptographically.
+            </blockquote>
+          </div>
+        </Container>
+      </section>
+
+      <section className="border-b border-stone-200">
         <Container className="py-14 sm:py-20">
           <Eyebrow>The certificate</Eyebrow>
           <H2 className="mt-3.5">Let&rsquo;s Seal Root CA</H2>
@@ -53,8 +81,9 @@ export default async function TrustPage() {
                 <ShieldCheck className="h-4 w-4" /> How the chain works
               </div>
               <p className="mt-3 text-[14.5px] leading-relaxed text-stone-600">
-                The root signs one <strong>intermediate</strong>, which signs each business&rsquo;s{" "}
-                <strong>signing certificate</strong>. When you verify a document, its PAdES signature is checked up
+                The root signs separate <strong>standard and identity intermediates</strong>. The standard
+                intermediate signs each business&rsquo;s <strong>signing certificate</strong>. When you verify a
+                document, its PAdES signature is checked up
                 that chain to this root. A valid chain means the seal was issued through Let&rsquo;s Seal and the file
                 is byte-for-byte intact. It does <em>not</em> assert the issuer&rsquo;s real-world identity.
               </p>

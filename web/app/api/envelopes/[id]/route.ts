@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "crypto";
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { appendAudit } from "@/lib/audit";
+import { appendAuditInTransaction } from "@/lib/audit";
 import { apiUser, userOwnsEnvelope } from "@/lib/auth-helpers";
 import { checkOrgRole } from "@/lib/rbac";
 import { orgSuspendedResponse } from "@/lib/org-guard";
@@ -9,6 +10,7 @@ import { isMailConfigured } from "@/lib/mailer";
 import { isSigningRole } from "@/lib/signers";
 import { inviteSigner } from "@/lib/envelope-routing";
 import { issuerFrom, issuerLogoUrl } from "@/lib/issuer";
+import { lockEnvelope, recipientAccessAvailable, RecipientAccessError } from "@/lib/recipient-access";
 import { overContentLength } from "@/lib/limits";
 
 const MAX_ENVELOPE_JSON_BYTES = 1_000_000; 
@@ -69,6 +71,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     include: { signers: true, fields: true, org: true, sealed: true },
   });
   if (!env) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (!recipientAccessAvailable(env)) {
+    return NextResponse.json({ ...env, signers: env.signers.map((signer) => ({ ...signer, token: null, accessCode: null })) });
+  }
   return NextResponse.json(env);
 }
 
@@ -125,9 +130,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "A field has an invalid type, page or position." }, { status: 400 });
   }
 
-  await db.field.deleteMany({ where: { envelopeId: id } });
-  await db.signer.deleteMany({ where: { envelopeId: id } });
-
   const ROLES = ["signer", "in_person", "cc", "viewer"];
   const str = (v: unknown, max: number): string | null => {
     const t = typeof v === "string" ? v.trim() : "";
@@ -151,20 +153,34 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       accessCode: str(s.accessCode, 64),
     };
   });
-  if (signerRows.length) await db.signer.createMany({ data: signerRows });
   const createdSigners = signerRows;
 
-  const fieldRows = [];
+  const fieldRows: Prisma.FieldCreateManyInput[] = [];
   for (const [i, f] of fieldsIn.entries()) {
     const idx = typeof f.signerIndex === "number" ? f.signerIndex : -1;
     const signer = idx >= 0 && idx < createdSigners.length ? createdSigners[idx] : undefined;
     if (signer && !isSigningRole(signer.role)) continue;
     fieldRows.push({ envelopeId: id, signerId: signer?.id ?? null, ...normalizedFields[i]! });
   }
-  if (fieldRows.length) await db.field.createMany({ data: fieldRows });
-
-  await db.envelope.update({ where: { id }, data: { status: "sent", message, sequential, ...(title ? { title } : {}) } });
-  await appendAudit(id, "system", "sent", { details: `${createdSigners.length} recipients${sequential ? " · sequential" : ""}` });
+  try {
+    await db.$transaction(async (tx) => {
+      await lockEnvelope(tx, id);
+      const current = await tx.envelope.findUnique({ where: { id } });
+      const signed = await tx.signer.count({ where: { envelopeId: id, status: "signed" } });
+      if (!current || !recipientAccessAvailable(current) || !["draft", "sent"].includes(current.status) || signed || current.sealingStartedAt) {
+        throw new RecipientAccessError("This document can no longer be edited. Create a new one to send again.", 409);
+      }
+      await tx.field.deleteMany({ where: { envelopeId: id } });
+      await tx.signer.deleteMany({ where: { envelopeId: id } });
+      if (signerRows.length) await tx.signer.createMany({ data: signerRows });
+      if (fieldRows.length) await tx.field.createMany({ data: fieldRows });
+      await tx.envelope.update({ where: { id }, data: { status: "sent", message, sequential, ...(title ? { title } : {}) } });
+      await appendAuditInTransaction(tx, id, userId, "sent");
+    }, { maxWait: 15_000, timeout: 20_000 });
+  } catch (error) {
+    if (error instanceof RecipientAccessError) return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
+  }
 
   const base = process.env.APP_URL ?? "http://localhost:3000";
   const envForInvite = {

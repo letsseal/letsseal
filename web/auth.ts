@@ -4,10 +4,13 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { hash, verify } from "@node-rs/argon2";
 import { db } from "@/lib/db";
 import { activeOAuthProviders } from "@/lib/oauth-providers";
-import { rateLimitedAsync } from "@/lib/ratelimit";
 import { clientIp } from "@/lib/ip";
 import { MAX_PASSWORD_LENGTH } from "@/lib/password";
 import { SESSION_VERSION_CLAIM, currentSessionVersion, sessionIsCurrent } from "@/lib/session";
+import {
+  admitPasswordLogin,
+  authenticatePasswordLogin,
+} from "@/lib/login-security";
 
 let decoyHash: Promise<string> | null = null;
 const getDecoy = () => (decoyHash ??= hash("letsseal-timing-decoy"));
@@ -22,18 +25,18 @@ const providers: NextAuthConfig["providers"] = [
       if (email.length > 320 || password.length > MAX_PASSWORD_LENGTH) return null;
       const hdrs = (req as { headers?: { get(n: string): string | null } } | undefined)?.headers;
       const ip = hdrs && typeof hdrs.get === "function" ? clientIp({ headers: hdrs }) : "local";
-      if ((await rateLimitedAsync(`login:ip:${ip}`, 20, 15 * 60_000)) || (await rateLimitedAsync(`login:email:${email}`, 10, 15 * 60_000))) {
-        return null;
-      }
-      const user = await db.user.findUnique({ where: { email } });
-      if (!user?.passwordHash) {
-        await verify(await getDecoy(), password).catch(() => false); 
-        return null;
-      }
-      const ok = await verify(user.passwordHash, password);
-      if (!ok) return null;
-      if (!user.emailVerified) return null;
-      return { id: user.id, email: user.email, name: user.name };
+      if (!(await admitPasswordLogin(ip))) return null;
+      return authenticatePasswordLogin(email, async () => {
+        const user = await db.user.findUnique({ where: { email } });
+        if (!user?.passwordHash) {
+          await verify(await getDecoy(), password).catch(() => false); 
+          return null;
+        }
+        const ok = await verify(user.passwordHash, password).catch(() => false);
+        if (!ok) return null;
+        if (!user.emailVerified) return null;
+        return { id: user.id, email: user.email, name: user.name };
+      });
     },
   }),
   ...activeOAuthProviders(),
@@ -63,7 +66,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
   events: {
     signIn: async ({ user, account }) => {
-      if (account && account.provider !== "credentials" && user.id) {
+      if (!user.id) return;
+      if (account && account.provider !== "credentials") {
         await db.user.updateMany({
           where: { id: user.id, emailVerified: null },
           data: { emailVerified: new Date() },

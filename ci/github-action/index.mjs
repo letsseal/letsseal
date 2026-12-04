@@ -126,17 +126,13 @@ function slsaPredicate(path) {
 }
 
 async function signFile(path) {
+  const { attestProvenance, signBlob } = await import("./sign.mjs");
   const digest = sha256(await readFile(path));
   const base = OUTDIR ? join(OUTDIR, basename(path)) : path;
-  const jsonHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` };
+  const options = { app: APP, token: TOKEN, anchor: DO_ANCHOR, digest, name: basename(path) };
   const nl = (s) => (typeof s === "string" ? s : JSON.stringify(s));
 
-  const bRes = await fetch(`${APP}/api/v1/seal/blob?anchor=${DO_ANCHOR ? 1 : 0}`, {
-    method: "POST", headers: jsonHeaders,
-    body: JSON.stringify({ sha256: digest, title: basename(path) }),
-  });
-  if (!bRes.ok) throw new Error(`seal/blob ${bRes.status} ${await bRes.text()}`);
-  const b = await bRes.json();
+  const b = await signBlob(options);
   const out = { file: relative(process.cwd(), path), sha256: digest, identity: b.identity, certCN: b.certCN, proof: b.proofUrl, state: b.anchorState, ok: true };
   if (b.bundle) {
     await writeFile(`${base}.cosign.bundle`, nl(b.bundle).replace(/\n?$/, "\n"));
@@ -149,12 +145,7 @@ async function signFile(path) {
   }
 
   if (DO_ATTEST) {
-    const aRes = await fetch(`${APP}/api/v1/attest?anchor=${DO_ANCHOR ? 1 : 0}`, {
-      method: "POST", headers: jsonHeaders,
-      body: JSON.stringify({ sha256: digest, predicate: slsaPredicate(path), predicateType: "slsaprovenance", subjectName: basename(path), title: `${basename(path)} (SLSA provenance)` }),
-    });
-    if (!aRes.ok) throw new Error(`attest ${aRes.status} ${await aRes.text()}`);
-    const a = await aRes.json();
+    const a = await attestProvenance({ ...options, predicate: slsaPredicate(path) });
     await writeFile(`${base}.att.bundle`, nl(a.bundle).replace(/\n?$/, "\n"));
     out.attestation = a.predicateType;
   }

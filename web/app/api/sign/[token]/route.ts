@@ -8,11 +8,10 @@ import { appendAudit } from "@/lib/audit";
 import { sendEnvelopeCompleted, sendEnvelopeCompletedSender } from "@/lib/mailer";
 import { recordSend } from "@/lib/send-guard";
 import { advanceSequence } from "@/lib/envelope-routing";
-import { blockingFields } from "@/lib/signers";
+import { acceptRecipientSignature, recipientAccessAvailable, RecipientAccessError } from "@/lib/recipient-access";
 import { clientIp } from "@/lib/ip";
 import { attemptCountAsync, recordFailureAsync } from "@/lib/ratelimit";
 import { ctEqual } from "@/lib/ct";
-import { isSuspended } from "@/lib/org-guard";
 import { issuerIdentity, issuerLogoUrl } from "@/lib/issuer";
 import { overContentLength } from "@/lib/limits";
 
@@ -35,7 +34,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     where: { token },
     include: { envelope: { include: { org: true, fields: { include: { signer: true } } } } },
   });
-  if (!signer) return NextResponse.json({ error: "invalid link" }, { status: 404 });
+  if (!signer || !recipientAccessAvailable(signer.envelope)) return NextResponse.json({ error: "Document unavailable." }, { status: 404, headers: { "Cache-Control": "no-store" } });
 
   if (signer.accessCode) {
     const supplied = suppliedCode(req);
@@ -78,10 +77,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
 }
 
 const MAX_SIGN_JSON_BYTES = 2_000_000; 
-const MAX_FIELD_VALUE = 200_000; 
-
-const SEAL_CLAIM_TTL_MS = 10 * 60_000;
-
 export async function POST(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (overContentLength(req, MAX_SIGN_JSON_BYTES))
@@ -97,7 +92,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     where: { token },
     include: { envelope: { include: { org: true } } },
   });
-  if (!signer) return NextResponse.json({ error: "invalid link" }, { status: 404 });
+  if (!signer || !recipientAccessAvailable(signer.envelope)) return NextResponse.json({ error: "Document unavailable." }, { status: 404, headers: { "Cache-Control": "no-store" } });
   if (signer.status === "signed")
     return NextResponse.json({ error: "already signed" }, { status: 409 });
   if (signer.status === "declined")
@@ -123,80 +118,24 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     }
   }
 
-  if (signer.envelope.sequential) {
-    const ahead = await db.signer.count({
-      where: {
-        envelopeId: signer.envelope.id,
-        role: { in: ["signer", "in_person"] },
-        status: { notIn: ["signed", "declined"] },
-        order: { lt: signer.order },
-      },
-    });
-    if (ahead > 0) return NextResponse.json({ error: "It's not your turn to sign yet." }, { status: 409 });
-  }
-
-  const myFields = await db.field.findMany({
-    where: { envelopeId: signer.envelope.id, signerId: signer.id },
-    select: { id: true, required: true },
-  });
-  const missing = blockingFields(myFields, values ?? {}).length;
-  if (missing > 0) {
-    return NextResponse.json(
-      { error: `${missing} required field${missing > 1 ? "s are" : " is"} still empty.` },
-      { status: 400 },
-    );
-  }
-
   const ip = clientIp(req);
   const ua = req.headers.get("user-agent") ?? "";
-
-  const claimed = await db.signer.updateMany({
-    where: { id: signer.id, status: { in: ["pending", "viewed"] } },
-    data: { status: "signed", signedAt: new Date() },
-  });
-  if (claimed.count === 0) {
-    return NextResponse.json({ error: "already signed" }, { status: 409 });
-  }
-
-  for (const [fieldId, value] of Object.entries(values ?? {})) {
-    if (typeof fieldId !== "string") continue;
-    const written = await db.field.updateMany({
-      where: { id: fieldId, signerId: signer.id, envelopeId: signer.envelope.id },
-      data: { value: String(value ?? "").slice(0, MAX_FIELD_VALUE) },
+  let accepted;
+  try {
+    accepted = await acceptRecipientSignature({
+      envelopeId: signer.envelope.id, token, values: values ?? {}, accessCode,
+      meta: { ip, userAgent: ua },
     });
-    if (written.count === 0) continue;
-    const field = await db.field.findUnique({ where: { id: fieldId }, select: { type: true } });
-    await appendAudit(signer.envelope.id, signer.id, "field_filled", { ip, userAgent: ua, details: field?.type ?? "field" });
+  } catch (error) {
+    if (error instanceof RecipientAccessError) return NextResponse.json({ error: error.message }, { status: error.status });
+    throw error;
   }
-  await appendAudit(signer.envelope.id, signer.id, "signed", { ip, userAgent: ua, details: signer.name });
-
-  const remaining = await db.signer.count({
-    where: { envelopeId: signer.envelope.id, role: { in: ["signer", "in_person"] }, status: { not: "signed" } },
-  });
-  if (remaining > 0) {
+  if (accepted.remaining > 0) {
     await advanceSequence(signer.envelope.id);
     return NextResponse.json({ ok: true, completed: false });
   }
-
-  if (isSuspended(signer.envelope.org)) {
-    return NextResponse.json(
-      { error: "This organisation is suspended; the document cannot be finalised." },
-      { status: 403 },
-    );
-  }
-
-  const staleAfter = new Date(Date.now() - SEAL_CLAIM_TTL_MS);
-  const claimedSeal = await db.envelope.updateMany({
-    where: {
-      id: signer.envelope.id,
-      status: "sent",
-      OR: [{ sealingStartedAt: null }, { sealingStartedAt: { lt: staleAfter } }],
-    },
-    data: { sealingStartedAt: new Date() },
-  });
-  if (claimedSeal.count === 0) {
-    return NextResponse.json({ ok: true, completed: true, sealing: true });
-  }
+  if (accepted.suspended) return NextResponse.json({ error: "This organisation is suspended; the document cannot be finalised." }, { status: 403 });
+  if (!accepted.sealClaimed) return NextResponse.json({ ok: true, completed: true, sealing: true });
 
   try {
     const sealed = await completeAndSeal(signer.envelope.id, signer.envelope.org.slug, ip, ua);
@@ -296,12 +235,14 @@ async function completeAndSeal(envelopeId: string, orgSlug: string, ip: string, 
     const verifiedDomain = await issuerIdentity(env.orgId);
     const logoUrl = issuerLogoUrl(env.org);
     const signers = await db.signer.findMany({
-      where: { envelopeId, email: { not: null } },
+      where: { envelopeId, email: { not: null }, envelope: { recipientAccessRevokedAt: null, status: "completed" } },
       select: { name: true, email: true, token: true },
     });
     const signerNotes = await Promise.all(
-      signers.map((s) =>
-        sendEnvelopeCompleted({
+      signers.map(async (s) => {
+        const current = await db.signer.count({ where: { token: s.token, envelopeId, envelope: { status: "completed", recipientAccessRevokedAt: null } } });
+        if (!current) return false;
+        return sendEnvelopeCompleted({
           to: s.email!,
           signerName: s.name,
           envelopeTitle: env.title,
@@ -314,8 +255,8 @@ async function completeAndSeal(envelopeId: string, orgSlug: string, ip: string, 
           proofUrl,
         })
           .then(async (sent) => { if (sent) await recordSend(env.orgId, s.email!, "completed"); return sent; })
-          .catch(() => false),
-      ),
+          .catch(() => false);
+      }),
     );
 
     const signerEmails = new Set(signers.map((s) => s.email!.toLowerCase()));

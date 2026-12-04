@@ -180,9 +180,10 @@ export type SthSignResult = {
   signature: string; cert_pem: string; chain_pem: string; cert_cn: string; ts: number;
 };
 
-export async function signSth(treeSize: number, rootHash: string, ts: number): Promise<SthSignResult> {
+export async function signSth(treeSize: number, rootHash: string, ts: number, signal?: AbortSignal): Promise<SthSignResult> {
   const res = await fetch(`${SERVICE}/log/sth/sign`, {
     method: "POST", headers: svcHeaders({ "Content-Type": "application/json" }),
+    signal,
     body: JSON.stringify({ tree_size: treeSize, root_hash: rootHash, ts }),
   });
   if (!res.ok) throw new Error(`STH sign failed: ${res.status} ${await res.text()}`);
@@ -191,8 +192,8 @@ export async function signSth(treeSize: number, rootHash: string, ts: number): P
 
 export type LogCertResult = { cert_pem: string; chain_pem: string; cert_cn: string };
 
-export async function getLogCert(): Promise<LogCertResult> {
-  const res = await fetch(`${SERVICE}/log/cert`, { headers: svcHeaders() });
+export async function getLogCert(signal?: AbortSignal): Promise<LogCertResult> {
+  const res = await fetch(`${SERVICE}/log/cert`, { headers: svcHeaders(), signal });
   if (!res.ok) throw new Error(`log cert fetch failed: ${res.status}`);
   return res.json();
 }
@@ -357,18 +358,20 @@ export async function anchorPdf(pdf: Buffer): Promise<AnchorResult> {
   return res.json();
 }
 
-export async function anchorHash(sha256: string): Promise<AnchorResult> {
+export async function anchorHash(sha256: string, signal?: AbortSignal): Promise<AnchorResult> {
   const res = await fetch(`${SERVICE}/anchor/hash`, {
     method: "POST", headers: svcHeaders({ "Content-Type": "application/json" }),
+    signal,
     body: JSON.stringify({ sha256 }),
   });
   if (!res.ok) throw new Error(`anchor failed: ${res.status} ${await res.text()}`);
   return res.json();
 }
 
-export async function upgradeAnchor(otsB64: string): Promise<AnchorResult> {
+export async function upgradeAnchor(otsB64: string, signal?: AbortSignal): Promise<AnchorResult> {
   const res = await fetch(`${SERVICE}/anchor/upgrade`, {
     method: "POST", headers: svcHeaders({ "Content-Type": "application/json" }),
+    signal,
     body: JSON.stringify({ ots_b64: otsB64 }),
   });
   if (!res.ok) throw new Error(`upgrade failed: ${res.status}`);

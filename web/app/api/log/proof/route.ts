@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getInclusionProof } from "@/lib/translog";
 import { withCors, preflight } from "@/lib/cors";
+import { rateLimitedAsync } from "@/lib/ratelimit";
+import { clientIp } from "@/lib/ip";
 
 export function OPTIONS() { return preflight(); }
 
 export async function GET(req: NextRequest) {
+  if (await rateLimitedAsync(`log:proof:${clientIp(req)}`, 120, 60_000)) {
+    return withCors(NextResponse.json(
+      { error: "too many log proof requests" },
+      { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "60" } },
+    ));
+  }
   const sha256 = req.nextUrl.searchParams.get("sha256") ?? undefined;
   const leafHash = req.nextUrl.searchParams.get("leaf") ?? undefined;
   const treeSizeParam = req.nextUrl.searchParams.get("treeSize");

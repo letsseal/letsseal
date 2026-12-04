@@ -1,0 +1,83 @@
+name: Security scans
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sast:
+    name: static security analysis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      # The rules live in this repository, so the meaning of a passing scan is
+      # fixed by the reviewed commit. The engine runs without an account, token
+      # or source upload.
+      - name: Semgrep
+        env:
+          SEMGREP_SEND_METRICS: "off"
+        run: |
+          set -euo pipefail
+          python -I -m pip install --disable-pip-version-check semgrep==1.172.0
+          /usr/bin/git ls-files -z -- \
+            . \
+            ':(exclude)web/public/pdf.worker.min.mjs' \
+            | /usr/bin/xargs -0 semgrep scan --config .semgrep.yml --error \
+                --metrics=off --no-git-ignore --max-target-bytes=0 --
+
+  secrets:
+    name: tracked-tree secret scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_LINUX_X64_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Use the upstream binary rather than a repository-permissioned action.
+      # The version and published archive digest are fixed, and a changed
+      # download fails before any downloaded code executes.
+      - name: Install Gitleaks
+        run: |
+          set -euo pipefail
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
+            --output "$RUNNER_TEMP/$archive" "$url"
+          echo "${GITLEAKS_LINUX_X64_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          chmod 0755 "$RUNNER_TEMP/gitleaks"
+
+      # Scan an archive of HEAD so the input is exactly the tracked release
+      # tree. Runner files, Git metadata and untracked build output are excluded.
+      - name: Scan tracked release tree
+        run: |
+          set -euo pipefail
+          umask 077
+          scan_root=$(mktemp -d "$RUNNER_TEMP/letsseal-gitleaks.XXXXXX")
+          trap 'rm -rf -- "$scan_root"' EXIT
+          git archive --format=tar HEAD | tar -xf - -C "$scan_root"
+          cd "$scan_root"
+          "$RUNNER_TEMP/gitleaks" dir --redact --no-banner .

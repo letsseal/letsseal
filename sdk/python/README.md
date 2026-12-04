@@ -4,7 +4,11 @@ Python client for the [Let's Seal](https://letsseal.org) signing service: seal
 anything (PDFs, images, XML, email, any file, software artifacts), verify, and
 anchor on Bitcoin for free.
 
-**Zero-dependency** (standard library only). Python 3.8+.
+**Zero-dependency** at runtime (standard library only). Wheels run on Python
+3.8+. Building from a source checkout or source distribution requires Python
+3.10+ because the pinned build backend requires it. Python 3.8 and 3.9 users
+need a prebuilt wheel. Tagged GitHub releases include the tested wheel and source
+archive; install the downloaded `.whl` with `pip install path/to/letsseal-0.1.0-py3-none-any.whl`.
 
 ```bash
 pip install letsseal

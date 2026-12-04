@@ -11,10 +11,13 @@ export async function currentSessionVersion(userId: string): Promise<number | nu
 
 export async function sessionIsCurrent(token: VersionedToken): Promise<boolean> {
   if (!token?.sub) return false;
-  const current = await currentSessionVersion(token.sub);
-  if (current === null) return false; 
+  const u = await db.user.findUnique({
+    where: { id: token.sub },
+    select: { sessionVersion: true },
+  });
+  if (!u) return false; 
   const claimed = typeof token[SESSION_VERSION_CLAIM] === "number" ? (token[SESSION_VERSION_CLAIM] as number) : 0;
-  return claimed === current;
+  return claimed === u.sessionVersion;
 }
 
 export async function revokeAllSessions(userId: string): Promise<number> {

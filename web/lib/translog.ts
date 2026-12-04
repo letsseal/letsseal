@@ -1,11 +1,12 @@
+import { rotatingBatch, signerCallSignal } from "@/lib/anchor-sweep";
 import { db } from "@/lib/db";
 import { signSth, getLogCert, anchorHash, upgradeAnchor } from "@/lib/signing";
 import { leafHash, merkleRoot, inclusionProof, consistencyProof } from "@/lib/merkle";
 
 let _logCert: { cert: string; chain: string } | null = null;
-async function logCert(): Promise<{ cert: string; chain: string }> {
+async function logCert(signal?: AbortSignal): Promise<{ cert: string; chain: string }> {
   if (_logCert) return _logCert;
-  const c = await getLogCert();
+  const c = await getLogCert(signal);
   _logCert = { cert: c.cert_pem, chain: c.chain_pem };
   return _logCert;
 }
@@ -95,7 +96,7 @@ export type SignedTreeHead = {
   logCert: string; logChain: string; anchorState: string; btcBlock: number | null;
 };
 
-export async function getSignedTreeHead(): Promise<SignedTreeHead> {
+export async function getSignedTreeHead(signal?: AbortSignal): Promise<SignedTreeHead> {
   const { leaves } = await orderedLeaves();
   const treeSize = leaves.length;
   const rootHash = rootAt(leaves, treeSize).toString("hex");
@@ -104,7 +105,7 @@ export async function getSignedTreeHead(): Promise<SignedTreeHead> {
     where: { treeSize, rootHash }, orderBy: { createdAt: "desc" },
   });
   if (cached) {
-    const c = await logCert();
+    const c = await logCert(signal && signerCallSignal(signal));
     return {
       treeSize, rootHash, timestamp: cached.createdAt.getTime(), signature: cached.signature,
       logCert: c.cert, logChain: c.chain, anchorState: cached.anchorState, btcBlock: cached.btcBlock,
@@ -112,7 +113,7 @@ export async function getSignedTreeHead(): Promise<SignedTreeHead> {
   }
 
   const ts = Date.now();
-  const s = await signSth(treeSize, rootHash, ts);
+  const s = await signSth(treeSize, rootHash, ts, signal && signerCallSignal(signal));
   await db.treeHead.create({
     data: { treeSize, rootHash, signature: s.signature, anchorState: "none", createdAt: new Date(s.ts) },
   });
@@ -159,14 +160,17 @@ export async function getConsistencyProof(first: number, second: number): Promis
   return consistencyProof(sliced, first).map((b) => b.toString("hex"));
 }
 
-export async function anchorTreeHeads(): Promise<{ anchored: number; upgraded: number; treeSize: number }> {
-  const sth = await getSignedTreeHead();
+export async function anchorTreeHeads(signal = AbortSignal.any([])): Promise<{ anchored: number; upgraded: number; treeSize: number }> {
+  const sth = await getSignedTreeHead(signal).catch(() => {
+    console.warn("Anchor sweep could not refresh the signed tree head");
+    return null;
+  });
 
   let anchored = 0;
   const latest = await db.treeHead.findFirst({ orderBy: { treeSize: "desc" } });
-  if (latest && latest.anchorState === "none" && latest.treeSize > 0) {
+  if (!signal.aborted && latest && latest.anchorState === "none" && latest.treeSize > 0) {
     try {
-      const a = await anchorHash(latest.rootHash);
+      const a = await anchorHash(latest.rootHash, signerCallSignal(signal));
       await db.treeHead.update({
         where: { id: latest.id },
         data: { otsProof: a.ots_b64, anchorState: a.status.state },
@@ -176,11 +180,19 @@ export async function anchorTreeHeads(): Promise<{ anchored: number; upgraded: n
   }
 
   let upgraded = 0;
-  const pending = await db.treeHead.findMany({ where: { anchorState: "pending" } });
+  const where = { anchorState: "pending", otsProof: { not: null } };
+  const pending = await rotatingBatch(
+    () => db.treeHead.count({ where }),
+    (skip, take) => db.treeHead.findMany({
+      where, skip, take, orderBy: [{ treeSize: "asc" }, { id: "asc" }],
+    }),
+    50, signal,
+  );
   for (const th of pending) {
+    if (signal.aborted) break;
     if (!th.otsProof) continue;
     try {
-      const up = await upgradeAnchor(th.otsProof);
+      const up = await upgradeAnchor(th.otsProof, signerCallSignal(signal));
       if (up.status.state === "confirmed") {
         await db.treeHead.update({
           where: { id: th.id },
@@ -191,5 +203,5 @@ export async function anchorTreeHeads(): Promise<{ anchored: number; upgraded: n
     } catch {  }
   }
 
-  return { anchored, upgraded, treeSize: sth.treeSize };
+  return { anchored, upgraded, treeSize: sth?.treeSize ?? latest?.treeSize ?? 0 };
 }

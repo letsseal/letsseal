@@ -1,0 +1,93 @@
+rules:
+  - id: letsseal-python-dynamic-code-execution
+    message: Dynamic Python code execution can turn untrusted data into signing-service code.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: letsseal-python-shell-execution
+    message: A shell expands metacharacters before the intended executable sees its arguments.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern: subprocess.$METHOD(..., shell=True, ...)
+
+  - id: letsseal-python-os-command
+    message: os.system passes a string through a command shell.
+    severity: ERROR
+    languages: [python]
+    pattern: os.system(...)
+
+  - id: letsseal-python-unsafe-deserialisation
+    message: Pickle and marshal can execute attacker-controlled data while deserialising.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: marshal.load(...)
+      - pattern: marshal.loads(...)
+
+  - id: letsseal-python-unverified-tls
+    message: TLS certificate verification must stay enabled for every outbound request.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - pattern: urllib3.disable_warnings(...)
+      - pattern: ssl._create_unverified_context(...)
+
+  - id: letsseal-javascript-dynamic-code-execution
+    message: Dynamic JavaScript execution can turn untrusted data into server code.
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: letsseal-node-shell-execution
+    message: Node child-process shell execution must not receive application data.
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: require("child_process").exec(...)
+      - pattern: require("node:child_process").exec(...)
+      - patterns:
+          - pattern-inside: |
+              import { exec as $EXEC } from "node:child_process";
+              ...
+          - pattern: $EXEC(...)
+      - patterns:
+          - pattern-inside: |
+              import { exec as $EXEC } from "child_process";
+              ...
+          - pattern: $EXEC(...)
+
+  - id: letsseal-prisma-unsafe-raw-sql
+    message: Unsafe Prisma SQL requires a narrow reviewed exception at its call site.
+    severity: ERROR
+    languages: [javascript, typescript]
+    patterns:
+      - pattern-either:
+          - pattern: $DB.$queryRawUnsafe(...)
+          - pattern: $DB.$executeRawUnsafe(...)
+
+  - id: letsseal-rust-command-shell
+    message: Rust must pass command arguments directly without a shell interpreter.
+    severity: ERROR
+    languages: [rust]
+    pattern-either:
+      - pattern: std::process::Command::new("sh")
+      - pattern: std::process::Command::new("bash")
+      - pattern: Command::new("sh")
+      - pattern: Command::new("bash")
+
+  - id: letsseal-rust-unverified-tls
+    message: Rust HTTP clients must verify the remote certificate.
+    severity: ERROR
+    languages: [rust]
+    pattern-either:
+      - pattern: $CLIENT.danger_accept_invalid_certs(true)
+      - pattern: $CLIENT.danger_accept_invalid_hostnames(true)

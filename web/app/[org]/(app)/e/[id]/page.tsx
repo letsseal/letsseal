@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { requireUser, requireOrg } from "@/lib/auth-helpers";
+import { requireUser, requireOrg, userOwnsEnvelope } from "@/lib/auth-helpers";
 import { getSigningTrail } from "@/lib/signing-audit";
 import EnvelopeShare from "@/components/EnvelopeShare";
 
@@ -32,6 +32,7 @@ const ACTION_LABEL: Record<string, string> = {
   reminders_disabled: "turned reminders off for a recipient",
   reminders_enabled: "turned reminders on for a recipient",
   signers_reordered: "changed the recipient order",
+  recipient_access_withdrawn: "withdrew all recipient access",
   routed: "advanced to the next signer",
   viewed: "opened the document",
   signed: "signed",
@@ -52,6 +53,8 @@ export default async function EnvelopePage({ params }: { params: Promise<{ org: 
     include: { org: true, signers: { orderBy: { order: "asc" } }, sealed: true },
   });
   if (!envelope || envelope.org.slug !== slug) notFound();
+  const canManageRecipients = await userOwnsEnvelope(user.id, envelope.id, "admin");
+  const accessUnavailable = envelope.recipientAccessRevokedAt !== null || envelope.status === "voided";
 
   const trail = await getSigningTrail(envelope.id);
   const activity = trail.entries
@@ -60,12 +63,15 @@ export default async function EnvelopePage({ params }: { params: Promise<{ org: 
 
   return (
     <EnvelopeShare
+      key={`${envelope.id}:${envelope.recipientAccessRevokedAt?.toISOString() ?? envelope.status}`}
+      canManageRecipients={canManageRecipients}
       activity={activity}
       slug={slug}
       envelope={{
         id: envelope.id,
         title: envelope.title,
         status: envelope.status,
+        recipientAccessRevokedAt: envelope.recipientAccessRevokedAt?.toISOString() ?? null,
         completed: envelope.status === "completed",
         anchorState: envelope.sealed?.anchorState ?? "none",
         btcBlock: envelope.sealed?.btcBlock ?? null,
@@ -81,9 +87,9 @@ export default async function EnvelopePage({ params }: { params: Promise<{ org: 
         email: s.email,
         kind: s.kind,
         role: s.role,
-        token: s.token,
+        token: accessUnavailable ? null : s.token,
         status: s.status,
-        accessCode: s.accessCode,
+        accessCode: accessUnavailable ? null : s.accessCode,
         order: s.order,
         title: s.title,
         department: s.department,

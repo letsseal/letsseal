@@ -1,0 +1,25 @@
+import { readFile, readdir, copyFile, lstat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+
+const app = process.env.LETSSEAL_APP;
+assert.equal(app, 'https://app.letsseal.org', 'Unexpected release proof service');
+const files = await readdir('dist');
+assert.equal(files.length, 1, 'Expected exactly one source archive');
+const file = `dist/${files[0]}`;
+assert.match(files[0], /^letsseal-source-[0-9A-Za-z.+-]+\.tar\.gz$/);
+assert.ok((await lstat(file)).isFile(), 'Archive must be a regular file');
+const digest = createHash('sha256').update(await readFile(file)).digest('hex');
+const manifest = JSON.parse(await readFile('sealbot-manifest.json', 'utf8'));
+assert.equal(manifest.mode, 'anchor');
+assert.equal(manifest.app, app);
+assert.ok(Array.isArray(manifest.results));
+assert.equal(manifest.results.length, 1);
+const result = manifest.results[0];
+assert.equal(result.ok, true);
+assert.equal(result.file, file);
+assert.equal(result.sha256, digest);
+assert.equal(result.proof, `/d/${digest}`);
+assert.ok(['pending', 'confirmed'].includes(result.state), 'Unexpected anchor state');
+await copyFile('sealbot-manifest.json', 'dist/sealbot-manifest.json');
+console.log(`Validated source digest ${digest}; anchor state ${result.state}`);

@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
 import { db } from "./db";
+import type { Prisma } from "@prisma/client";
 
 const AUDIT_KEY = process.env.AUDIT_HMAC_SECRET ?? process.env.AUTH_SECRET ?? "";
 
@@ -51,38 +52,7 @@ export async function appendAudit(
   for (let attempt = 0; attempt < MAX_APPEND_ATTEMPTS; attempt++) {
     try {
       return await db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${envelopeId}, 0))`;
-
-        const tip = await tx.auditEvent.findFirst({
-          where: { envelopeId },
-          orderBy: { seq: "desc" },
-          select: { seq: true, hash: true },
-        });
-        const seq = (tip?.seq ?? 0) + 1;
-        const prevHash = tip?.hash ?? "";
-
-        const createdAt = new Date();
-        const fields: HashableEvent = {
-          actor,
-          action,
-          ip: meta.ip ?? null,
-          userAgent: meta.userAgent ?? null,
-          createdAt,
-        };
-
-        return tx.auditEvent.create({
-          data: {
-            envelopeId,
-            seq,
-            actor,
-            action,
-            ip: meta.ip,
-            userAgent: meta.userAgent,
-            prevHash: prevHash || null,
-            hash: auditHashV4(prevHash, envelopeId, seq, fields),
-            createdAt,
-          },
-        });
+        return appendAuditInTransaction(tx, envelopeId, actor, action, meta);
       }, {
         maxWait: 15_000,
         timeout: 20_000,
@@ -93,6 +63,48 @@ export async function appendAudit(
     }
   }
   throw new Error(`audit append contended out after ${MAX_APPEND_ATTEMPTS} attempts (envelope ${envelopeId})`);
+}
+
+export async function appendAuditInTransaction(
+  tx: Prisma.TransactionClient,
+  envelopeId: string,
+  actor: string,
+  action: string,
+  meta: { ip?: string; userAgent?: string; details?: string } = {},
+) {
+  requireKey();
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${envelopeId}, 0))`;
+
+  const tip = await tx.auditEvent.findFirst({
+    where: { envelopeId },
+    orderBy: { seq: "desc" },
+    select: { seq: true, hash: true },
+  });
+  const seq = (tip?.seq ?? 0) + 1;
+  const prevHash = tip?.hash ?? "";
+
+  const createdAt = new Date();
+  const fields: HashableEvent = {
+    actor,
+    action,
+    ip: meta.ip ?? null,
+    userAgent: meta.userAgent ?? null,
+    createdAt,
+  };
+
+  return tx.auditEvent.create({
+    data: {
+      envelopeId,
+      seq,
+      actor,
+      action,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      prevHash: prevHash || null,
+      hash: auditHashV4(prevHash, envelopeId, seq, fields),
+      createdAt,
+    },
+  });
 }
 
 export async function verifyAuditChain(envelopeId: string): Promise<boolean> {

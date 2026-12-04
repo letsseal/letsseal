@@ -40,9 +40,8 @@ import time
 from typing import Optional
 
 import requests
-from cryptography.hazmat.primitives.asymmetric import padding, ec, rsa
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.exceptions import InvalidSignature
 
 _LEEWAY = 60
@@ -102,28 +101,16 @@ def _b64url_decode(seg: str) -> bytes:
     return base64.urlsafe_b64decode(seg + pad)
 
 
-def _jwk_to_public_key(jwk: dict):
-    """Build a cryptography public key from a JWK (RSA or EC)."""
-    kty = jwk.get("kty")
-    if kty == "RSA":
+def _jwk_to_public_key(jwk: dict) -> rsa.RSAPublicKey:
+    """Build the RSA verification key for an RS256 ID token."""
+    if jwk.get("kty") != "RSA" or jwk.get("alg", "RS256") != "RS256":
+        raise IdentityError("incompatible JWKS key for RS256")
+    try:
         n = int.from_bytes(_b64url_decode(jwk["n"]), "big")
         e = int.from_bytes(_b64url_decode(jwk["e"]), "big")
         return rsa.RSAPublicNumbers(e, n).public_key()
-    if kty == "EC":
-        curves = {"P-256": ec.SECP256R1(), "P-384": ec.SECP384R1(), "P-521": ec.SECP521R1()}
-        crv = curves.get(jwk.get("crv"))
-        if crv is None:
-            raise IdentityError(f"unsupported EC curve {jwk.get('crv')}")
-        x = int.from_bytes(_b64url_decode(jwk["x"]), "big")
-        y = int.from_bytes(_b64url_decode(jwk["y"]), "big")
-        return ec.EllipticCurvePublicNumbers(x, y, crv).public_key()
-    raise IdentityError(f"unsupported JWK key type {kty}")
-
-
-_ALGS = {
-    "RS256": (hashes.SHA256(), False), "RS384": (hashes.SHA384(), False), "RS512": (hashes.SHA512(), False),
-    "ES256": (hashes.SHA256(), True), "ES384": (hashes.SHA384(), True), "ES512": (hashes.SHA512(), True),
-}
+    except (KeyError, TypeError, ValueError) as exc:
+        raise IdentityError("invalid RSA JWKS key") from exc
 
 
 def _verify_jwt(token: str, jwks: dict, expected_iss: str, expected_aud: str) -> dict:
@@ -137,9 +124,8 @@ def _verify_jwt(token: str, jwks: dict, expected_iss: str, expected_aud: str) ->
     sig = _b64url_decode(parts[2])
 
     alg = header.get("alg")
-    if alg not in _ALGS:
+    if alg != "RS256":
         raise IdentityError(f"disallowed alg {alg!r}")
-    hash_alg, is_ec = _ALGS[alg]
 
     kid = header.get("kid")
     keys = jwks.get("keys", [])
@@ -153,13 +139,7 @@ def _verify_jwt(token: str, jwks: dict, expected_iss: str, expected_aud: str) ->
 
     signing_input = (parts[0] + "." + parts[1]).encode("ascii")
     try:
-        if is_ec:
-            n = len(sig) // 2
-            r = int.from_bytes(sig[:n], "big")
-            s = int.from_bytes(sig[n:], "big")
-            pub.verify(encode_dss_signature(r, s), signing_input, ec.ECDSA(hash_alg))
-        else:
-            pub.verify(sig, signing_input, padding.PKCS1v15(), hash_alg)
+        pub.verify(sig, signing_input, padding.PKCS1v15(), hashes.SHA256())
     except InvalidSignature:
         raise IdentityError("token signature does not verify")
 

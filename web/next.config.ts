@@ -9,6 +9,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  skipProxyUrlNormalize: true,
   cacheHandler: require.resolve("./cache-handler.js"),
   async headers() {
     return [

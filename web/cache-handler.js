@@ -10,13 +10,43 @@ const ROOT = path.join(
   "isr",
 );
 
+const UNBUILT = "no-build-id";
+
+let dirPromise = null;
+function cacheDir(serverDistDir) {
+  if (!dirPromise) {
+    const distDir = serverDistDir ? path.dirname(serverDistDir) : path.join(process.cwd(), ".next");
+    dirPromise = fs.readFile(path.join(distDir, "BUILD_ID"), "utf8").then(
+      (id) => {
+        const trimmed = id.trim();
+        return path.join(ROOT, /^[A-Za-z0-9_-]{1,64}$/.test(trimmed) ? trimmed : UNBUILT);
+      },
+      (err) => {
+        if (err && err.code === "ENOENT") return path.join(ROOT, UNBUILT);
+        dirPromise = null;
+        throw err;
+      },
+    );
+  }
+  return dirPromise;
+}
+
 let ready = null;
 function ensureDir(dir) {
   if (!ready) ready = fs.mkdir(dir, { recursive: true }).catch(() => {});
   return ready;
 }
 
-const fileFor = (key) => path.join(ROOT, `${createHash("sha256").update(String(key)).digest("hex")}.json`);
+const fileFor = (dir, key) => path.join(dir, `${createHash("sha256").update(String(key)).digest("hex")}.json`);
+
+function reviveBuffers(value) {
+  if (Array.isArray(value)) return value.map(reviveBuffers);
+  if (value && typeof value === "object") {
+    if (value.type === "Buffer" && Array.isArray(value.data)) return Buffer.from(value.data);
+    for (const k of Object.keys(value)) value[k] = reviveBuffers(value[k]);
+  }
+  return value;
+}
 
 module.exports = class CacheHandler {
   constructor(options) {
@@ -25,15 +55,16 @@ module.exports = class CacheHandler {
 
   async get(key) {
     try {
-      const raw = await fs.readFile(fileFor(key), "utf8");
+      const dir = await cacheDir(this.options && this.options.serverDistDir);
+      const raw = await fs.readFile(fileFor(dir, key), "utf8");
       const entry = JSON.parse(raw);
       if (Array.isArray(entry.tags) && entry.tags.length) {
         for (const tag of entry.tags) {
-          const at = await this.#tagInvalidatedAt(tag);
+          const at = await this.#tagInvalidatedAt(dir, tag);
           if (at && entry.lastModified <= at) return null;
         }
       }
-      return { value: entry.value, lastModified: entry.lastModified };
+      return { value: reviveBuffers(entry.value), lastModified: entry.lastModified };
     } catch {
       return null; 
     }
@@ -47,8 +78,9 @@ module.exports = class CacheHandler {
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await ensureDir(ROOT);
-        const target = fileFor(key);
+        const dir = await cacheDir(this.options && this.options.serverDistDir);
+        await ensureDir(dir);
+        const target = fileFor(dir, key);
         const tmp = `${target}.${process.pid}.${Math.floor(performance.now() * 1000)}.tmp`;
         await fs.writeFile(tmp, JSON.stringify(entry), "utf8");
         await fs.rename(tmp, target);
@@ -63,20 +95,21 @@ module.exports = class CacheHandler {
     const list = Array.isArray(tags) ? tags : [tags];
     for (const tag of list) {
       try {
-        await fs.mkdir(path.join(ROOT, "tags"), { recursive: true });
-        await fs.writeFile(this.#tagFile(tag), String(Date.now()), "utf8");
+        const dir = await cacheDir(this.options && this.options.serverDistDir);
+        await fs.mkdir(path.join(dir, "tags"), { recursive: true });
+        await fs.writeFile(this.#tagFile(dir, tag), String(Date.now()), "utf8");
       } catch {
       }
     }
   }
 
-  #tagFile(tag) {
-    return path.join(ROOT, "tags", `${createHash("sha256").update(String(tag)).digest("hex")}`);
+  #tagFile(dir, tag) {
+    return path.join(dir, "tags", `${createHash("sha256").update(String(tag)).digest("hex")}`);
   }
 
-  async #tagInvalidatedAt(tag) {
+  async #tagInvalidatedAt(dir, tag) {
     try {
-      return Number(await fs.readFile(this.#tagFile(tag), "utf8")) || 0;
+      return Number(await fs.readFile(this.#tagFile(dir, tag), "utf8")) || 0;
     } catch {
       return 0;
     }

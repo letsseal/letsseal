@@ -8,12 +8,24 @@ function configuredProxy(): TrustedProxy {
 }
 
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
-const IPV6 = /^[0-9a-fA-F:]{2,45}$/; 
+const IPV6_CHARS = /^[0-9a-fA-F:.]{2,45}$/;
+
+export function canonicalIpLiteral(value: string): string | null {
+  const v = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+  if (IPV4.test(v)) return v;
+  if (!v.includes(":") || !IPV6_CHARS.test(v)) return null;
+  try {
+    const hostname = new URL(`http://[${v}]/`).hostname;
+    return hostname.startsWith("[") && hostname.endsWith("]")
+      ? hostname.slice(1, -1)
+      : hostname;
+  } catch {
+    return null;
+  }
+}
 
 export function isIpLiteral(value: string): boolean {
-  const v = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
-  if (IPV4.test(v)) return true;
-  return v.includes(":") && IPV6.test(v);
+  return canonicalIpLiteral(value) !== null;
 }
 
 function lastXffHop(header: string): string | null {
@@ -32,7 +44,7 @@ export function clientIp(req: { headers: { get(name: string): string | null } })
     raw = xff ? lastXffHop(xff) : null;
   }
 
-  return raw && isIpLiteral(raw) ? raw : "local";
+  return raw ? (canonicalIpLiteral(raw) ?? "local") : "local";
 }
 
 export type ProxyPosture = "trusted" | "declared" | "unset";

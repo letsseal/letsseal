@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { appendAudit } from "@/lib/audit";
+import { appendAuditInTransaction } from "@/lib/audit";
 import { apiUser, userOwnsEnvelope } from "@/lib/auth-helpers";
+import { lockEnvelope } from "@/lib/recipient-access";
 import { REMINDER_MAX } from "@/lib/reminders";
 
 export async function PATCH(
@@ -21,15 +22,21 @@ export async function PATCH(
     return NextResponse.json({ error: "remindersEnabled must be true or false" }, { status: 400 });
   }
 
-  const signer = await db.signer.findFirst({
+  return db.$transaction(async (tx) => {
+    await lockEnvelope(tx, id);
+    const envelope = await tx.envelope.findUnique({ where: { id }, select: { status: true, recipientAccessRevokedAt: true } });
+    if (!envelope || envelope.status === "voided" || envelope.recipientAccessRevokedAt) {
+      return NextResponse.json({ error: "Recipient access has been withdrawn." }, { status: 409 });
+    }
+  const signer = await tx.signer.findFirst({
     where: { id: signerId, envelopeId: id },
     select: { id: true, name: true, email: true, remindersEnabled: true, remindersSent: true },
   });
   if (!signer) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   if (signer.remindersEnabled !== enabled) {
-    await db.signer.update({ where: { id: signer.id }, data: { remindersEnabled: enabled } });
-    await appendAudit(id, userId, enabled ? "reminders_enabled" : "reminders_disabled", {
+    await tx.signer.update({ where: { id: signer.id }, data: { remindersEnabled: enabled } });
+    await appendAuditInTransaction(tx, id, userId, enabled ? "reminders_enabled" : "reminders_disabled", {
       details: `recipient:${signer.email ?? signer.name}`,
     });
   }
@@ -40,4 +47,5 @@ export async function PATCH(
     remindersSent: signer.remindersSent,
     remindersRemaining: Math.max(0, REMINDER_MAX - signer.remindersSent),
   });
+  }, { maxWait: 15_000, timeout: 20_000 });
 }

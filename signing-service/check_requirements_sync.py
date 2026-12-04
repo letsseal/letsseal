@@ -31,19 +31,28 @@ HERE = Path(__file__).resolve().parent
 TXT = HERE / "requirements.txt"
 LOCK = HERE / "requirements.lock"
 
-PIN = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*==\s*([^\s;#]+)")
+PIN = re.compile(r"^\s*([A-Za-z0-9._-]+)\s*(?:\[[^\]]*\])?\s*==\s*([0-9][A-Za-z0-9.!+_-]*)\s*$")
 
 
-def parse(path: Path) -> dict[str, str]:
+def parse(path: Path) -> tuple[dict[str, str], list[str]]:
     pins: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    errors: list[str] = []
+    for line_number, line in enumerate(path.read_text().splitlines(), 1):
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
         m = PIN.match(line)
-        if m:
-            pins[m.group(1).lower().replace("_", "-")] = m.group(2)
-    return pins
+        if not m:
+            errors.append(f"{path.name}:{line_number}: requirement is not exactly pinned")
+            continue
+        name = re.sub(r"[-_.]+", "-", m.group(1).lower())
+        if name in pins:
+            errors.append(f"{path.name}:{line_number}: duplicate requirement {name}")
+            continue
+        pins[name] = m.group(2)
+    if not pins:
+        errors.append(f"{path.name}: dependency inventory is empty")
+    return pins, errors
 
 
 def main() -> int:
@@ -51,8 +60,12 @@ def main() -> int:
         print("both requirements.txt and requirements.lock must exist", file=sys.stderr)
         return 1
 
-    direct = parse(TXT)
-    locked = parse(LOCK)
+    direct, direct_errors = parse(TXT)
+    locked, lock_errors = parse(LOCK)
+    if direct_errors or lock_errors:
+        for error in direct_errors + lock_errors:
+            print(error, file=sys.stderr)
+        return 1
 
     missing = sorted(n for n in direct if n not in locked)
     differing = sorted(

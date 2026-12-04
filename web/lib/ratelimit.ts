@@ -30,6 +30,10 @@ export function recordFailure(key: string, windowMs: number): void {
   b.n++;
 }
 
+export function clearAttempts(key: string): void {
+  buckets.delete(key);
+}
+
 const UPSTASH_URL = process.env.UPSTASH_REDIS_REST_URL;
 const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN;
 const useRedis = !!(UPSTASH_URL && UPSTASH_TOKEN);
@@ -64,4 +68,13 @@ export async function recordFailureAsync(key: string, windowMs: number): Promise
     const n = Number(await redis(["INCR", `rl:${key}`]));
     if (n === 1) await redis(["PEXPIRE", `rl:${key}`, windowMs]);
   } catch { recordFailure(key, windowMs); }
+}
+
+export async function clearAttemptsAsync(key: string): Promise<void> {
+  if (!useRedis) return clearAttempts(key);
+  try {
+    await redis(["DEL", `rl:${key}`]);
+  } catch {
+    clearAttempts(key);
+  }
 }

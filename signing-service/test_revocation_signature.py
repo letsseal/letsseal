@@ -21,6 +21,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -53,6 +56,109 @@ def mint_ca(work: str) -> tuple[str, str]:
     sh("openssl", "pkcs12", "-export", "-out", f"{work}/log.p12", "-inkey", f"{work}/log.key",
        "-in", f"{work}/log.crt", "-certfile", f"{work}/root.crt", "-passout", "pass:pw")
     return f"{work}/root.crt", f"{work}/log.p12"
+
+
+def check_input_boundaries(V, signed, work):
+    cap = V._MAX_REVOCATIONS_BYTES
+    path = os.path.join(work, "bounded.json")
+    body = b'{"revoked": []}'
+    bodies = {
+        "/at": body + b" " * (cap - len(body)),
+        "/over": body + b" " * (cap + 1 - len(body)),
+        "/broken": b'{"revoked":',
+        "/encoding": b'\xff',
+        "/nested": b'[' * 2000 + b']' * 2000,
+    }
+    for name, raw in bodies.items():
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        expected = "checked-clear" if name == "/at" else "unchecked"
+        check(f"file {name} reports {expected}",
+              V.check_revocation(["0a1b"], path)[0] == expected)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/redirect":
+                self.send_response(302)
+                self.send_header("Location", "/over")
+                self.end_headers()
+                return
+            data = bodies[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for name in (*bodies, "/redirect"):
+                expected = "checked-clear" if name == "/at" else "unchecked"
+                url = f"http://127.0.0.1:{server.server_port}{name}"
+                check(f"HTTP {name} reports {expected}",
+                      V.check_revocation(["0a1b"], url)[0] == expected)
+        finally:
+            server.shutdown()
+            thread.join()
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def read(self, size=-1):
+            assert size == cap + 1
+            return bodies["/over"]
+
+    with patch.object(V.urllib.request, "urlopen", return_value=Stream()), \
+            patch.object(V.json, "loads", side_effect=AssertionError("must not parse")):
+        check("oversized stream is bounded before JSON decoding",
+              V.check_revocation(["0a1b"], "https://example.invalid/list")[0] == "unchecked")
+
+    scratch = os.path.join(work, "scratch")
+    os.mkdir(scratch)
+    real_open = open
+    for target in ("root.pem", "chain.pem", "leaf.pem"):
+        class FailedWrite:
+            def __init__(self, fh):
+                self.fh = fh
+
+            def __enter__(self):
+                return self
+
+            def write(self, _data):
+                raise OSError("injected write failure")
+
+            def __exit__(self, *_args):
+                self.fh.close()
+
+        def failing_open(name, *args, **kwargs):
+            fh = real_open(name, *args, **kwargs)
+            return FailedWrite(fh) if os.path.basename(name) == target else fh
+
+        with patch.object(V.tempfile, "tempdir", scratch), \
+                patch("builtins.open", side_effect=failing_open):
+            check(f"{target} write failure refuses and cleans up",
+                  not V._revocation_list_authentic(signed) and not os.listdir(scratch))
+
+    with patch.object(V.tempfile, "tempdir", scratch):
+        check("valid signature leaves no temporary files",
+              V._revocation_list_authentic(signed) and not os.listdir(scratch))
+        with patch.object(V.subprocess, "run", side_effect=subprocess.TimeoutExpired("openssl", 15)):
+            check("OpenSSL timeout refuses and cleans up",
+                  not V._revocation_list_authentic(signed) and not os.listdir(scratch))
+        with patch.object(V.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            check("OpenSSL rejection cleans up",
+                  not V._revocation_list_authentic(signed) and not os.listdir(scratch))
+        malformed_chain = dict(signed, logChain={"invalid": True})
+        check("malformed chain refuses and cleans up",
+              not V._revocation_list_authentic(malformed_chain) and not os.listdir(scratch))
 
 
 def main() -> int:
@@ -179,6 +285,53 @@ def main() -> int:
     bare_anchors, bare_helpers = V._split_anchors(root_pem_bytes)
     check("pinning a bare root still yields exactly one anchor and no helpers",
           len(bare_anchors) == 1 and bare_helpers == [])
+
+    malformed = {
+        "revoked as a list of strings": {"version": 1, "revoked": ["0a1b"]},
+        "revoked as an object": {"version": 1, "revoked": {"0a1b": {}}},
+        "revoked as a string": {"version": 1, "revoked": "0a1b"},
+        "revoked as an int": {"version": 1, "revoked": 7},
+        "serial as an int": {"version": 1, "revoked": [{"serial": 2587, "reason": "superseded"}]},
+        "reason as an object": {"version": 1, "revoked": [{"serial": "0a1b", "reason": {}}]},
+        "document as a list": [1, 2, 3],
+        "missing revoked list": {},
+        "null revoked list": {"revoked": None},
+        "non-matching malformed reason": {"revoked": [{"serial": "ffff", "reason": {}}]},
+        "non-matching malformed date": {"revoked": [{"serial": "ffff", "revoked_at": 1}]},
+        "malformed after matching revoke": {"revoked": [
+            {"serial": "0a1b", "reason": "key_compromise"},
+            {"serial": "ffff", "reason": {}}]},
+    }
+    for name, doc in malformed.items():
+        path = os.path.join(work, f"malformed-{abs(hash(name))}.json")
+        with open(path, "w") as fh:
+            json.dump(doc, fh)
+        try:
+            state = V.check_revocation(["0a1b"], path)[0]
+            check(f"{name} reports unchecked", state == "unchecked")
+        except Exception as e:
+            check(f"{name} reports unchecked", False)
+            print(f"        raised {type(e).__name__}: {e}")
+
+    numeric = {"version": 1, "updated_at": "2026-06-01T00:00:00Z", "revoked": [
+        {"serial": "0a1b", "subject": "CN=X", "reason": "superseded",
+         "revoked_at": 1780000000, "note": ""}]}
+    numeric_signed = dict(numeric)
+    numeric_signed.update(translog.sign_revocations(numeric, log_p12, "pw"))
+    check("a numeric revoked_at signs identically to its string form",
+          V._revocation_list_authentic(numeric_signed))
+    path = os.path.join(work, "numeric.json")
+    with open(path, "w") as fh:
+        json.dump(numeric_signed, fh)
+    try:
+        state = V.check_revocation(["0a1b"], path, sealed_at=1770000000)[0]
+        check("an authentic list with a numeric revoked_at reports unchecked, not a crash",
+              state == "unchecked")
+    except Exception as e:
+        check("an authentic list with a numeric revoked_at reports unchecked, not a crash", False)
+        print(f"        raised {type(e).__name__}: {e}")
+
+    check_input_boundaries(V, pub, work)
 
     print()
     if FAILED:

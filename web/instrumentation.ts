@@ -3,6 +3,11 @@ export async function register() {
 
   await auditEnvironment();
 
+  if (process.env.LETSSEAL_ANCHOR_SYSTEMD === "1") {
+    console.log("[anchors] in-process sweep disabled (LETSSEAL_ANCHOR_SYSTEMD=1)");
+    return;
+  }
+
   const g = globalThis as unknown as { __letssealAnchorTimer?: NodeJS.Timeout };
   if (g.__letssealAnchorTimer) return; 
 

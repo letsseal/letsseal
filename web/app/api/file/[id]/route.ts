@@ -15,7 +15,7 @@ async function mayRead(req: NextRequest, envelopeId: string, variant: string | n
   const token = req.nextUrl.searchParams.get("token");
   if (token) {
     const signer = await db.signer.findFirst({
-      where: { token, envelopeId }, select: { id: true, accessCode: true },
+      where: { token, envelopeId, envelope: { status: { not: "voided" }, recipientAccessRevokedAt: null } }, select: { id: true, accessCode: true },
     });
     if (signer) {
       if (variant !== "sealed" && signer.accessCode) {
@@ -31,6 +31,7 @@ async function mayRead(req: NextRequest, envelopeId: string, variant: string | n
       }
       return true;
     }
+    return false;
   }
   const userId = await apiUser();
   if (userId && (await userOwnsEnvelope(userId, envelopeId))) return true;
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   if (variant === "ots") {
     const key = `envelopes/${id}/sealed.pdf.ots`;
-    if (!(await fileExists(key))) return new Response("not found", { status: 404 });
+    if (!(await fileExists(key))) return new Response("Document unavailable.", { status: 404, headers: { "Cache-Control": "no-store" } });
     const buf = await readFile(key);
     return new Response(new Uint8Array(buf), {
       headers: {
@@ -55,11 +56,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     });
   }
 
-  if (!(await mayRead(req, id, variant))) return new Response("not found", { status: 404 });
+  if (!(await mayRead(req, id, variant))) return new Response("Document unavailable.", { status: 404, headers: { "Cache-Control": "no-store" } });
 
   const v = variant === "sealed" ? "sealed" : "working";
   const key = `envelopes/${id}/${v}.pdf`;
-  if (!(await fileExists(key))) return new Response("not found", { status: 404 });
+  if (!(await fileExists(key))) return new Response("Document unavailable.", { status: 404, headers: { "Cache-Control": "no-store" } });
   const buf = await readFile(key);
   return new Response(new Uint8Array(buf), {
     headers: {

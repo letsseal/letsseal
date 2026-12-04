@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Copy, ExternalLink, Contact, Check, Clock, ShieldCheck, Download, Anchor, Eye, Ban, ListOrdered, History, BellRing, BellOff, GripVertical } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { recipientColor, reorder } from "@/lib/signers";
 import EnvelopeDocPreview from "@/components/EnvelopeDocPreview";
 
@@ -14,7 +16,7 @@ type Signer = {
   email: string | null;
   kind: string;
   role: string;
-  token: string;
+  token: string | null;
   status: string;
   accessCode: string | null;
   order: number;
@@ -27,10 +29,12 @@ type Signer = {
 };
 type Props = {
   slug: string;
+  canManageRecipients: boolean;
   envelope: {
     id: string;
     title: string;
     status: string;
+    recipientAccessRevokedAt: string | null;
     completed: boolean;
     anchorState: string;
     btcBlock: number | null;
@@ -58,13 +62,21 @@ const ROLE_LABEL: Record<string, string> = {
   viewer: "Viewer",
 };
 
-export default function EnvelopeShare({ slug, envelope, org, signers, activity }: Props) {
+export default function EnvelopeShare({ slug, envelope, org, signers, activity, canManageRecipients }: Props) {
+  const router = useRouter();
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawn, setWithdrawn] = useState(false);
+  const [withdrawnStatus, setWithdrawnStatus] = useState<string | null>(null);
+  const status = withdrawnStatus ?? envelope.status;
+  const accessUnavailable = withdrawn || !!envelope.recipientAccessRevokedAt || status === "voided";
   const [chasing, setChasing] = useState<Record<string, boolean>>(
     () => Object.fromEntries(signers.map((s) => [s.id, s.remindersEnabled])),
   );
   const [saving, setSaving] = useState<string | null>(null);
 
   const toggleChasing = async (signerId: string, next: boolean) => {
+    if (accessUnavailable || withdrawing || !canManageRecipients) return;
     const previous = chasing[signerId];
     setChasing((c) => ({ ...c, [signerId]: next }));
     setSaving(signerId);
@@ -90,10 +102,10 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
 
   const orderIsHistory = envelope.sequential && envelope.status === "sent";
   const locked = (s: Signer) => orderIsHistory && (s.invited || s.status === "signed" || s.status === "declined");
-  const reorderable = !envelope.completed && envelope.status !== "voided" && rows.length > 1;
+  const reorderable = canManageRecipients && !withdrawing && !accessUnavailable && !envelope.completed && rows.length > 1;
 
   const moveRow = async (from: number, to: number) => {
-    if (from === to || to < 0 || to >= rows.length) return;
+    if (!reorderable || from === to || to < 0 || to >= rows.length) return;
     if (locked(rows[from])) { toast.error("This recipient has already been asked to sign"); return; }
     const next = reorder(rows, from, to);
     const lastLocked = next.reduce((last, s, i) => (locked(s) ? i : last), -1);
@@ -117,7 +129,38 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
     }
   };
 
-  const copyLink = (token: string, msg: string) => {
+  const withdrawAccess = async () => {
+    if (!canManageRecipients || accessUnavailable || withdrawing) return;
+    setWithdrawing(true);
+    try {
+      const response = await fetch(`/api/envelopes/${envelope.id}/withdraw`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      const result = await response.json().catch(() => null) as {
+        ok?: boolean; status?: string; recipientAccessRevokedAt?: string; error?: string;
+      } | null;
+      if (!response.ok || !result?.ok || !result.recipientAccessRevokedAt) {
+        throw new Error(result?.error || "Could not withdraw recipient access. Please try again.");
+      }
+      setWithdrawn(true);
+      setWithdrawnStatus(result.status ?? null);
+      setRows((current) => current.map((signer) => ({ ...signer, token: null, accessCode: null })));
+      setDragFrom(null);
+      setDragOver(null);
+      setConfirmOpen(false);
+      toast.success("Recipient access withdrawn");
+      router.refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not withdraw recipient access. Please try again.");
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
+  const copyLink = (token: string | null, msg: string) => {
+    if (!token || accessUnavailable || withdrawing) return;
     navigator.clipboard.writeText(`${window.location.origin}/sign/${token}`);
     toast.success(msg);
   };
@@ -127,7 +170,7 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
   };
 
   const signedCount = signers.filter((s) => s.status === "signed").length;
-  const st = STATUS_UI[envelope.status] ?? STATUS_UI.draft;
+  const st = STATUS_UI[status] ?? STATUS_UI.draft;
   const fileUrl = envelope.completed ? `/api/file/${envelope.id}?variant=sealed` : `/api/file/${envelope.id}`;
 
   return (
@@ -152,6 +195,48 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
             <Button asChild size="sm" variant="outline" className="gap-1.5">
               <a href={fileUrl} target="_blank"><Download className="h-3.5 w-3.5" /> PDF</a>
             </Button>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-5 rounded-xl border bg-card p-4">
+        {accessUnavailable ? (
+          <div role="status">
+            <h2 className="text-sm font-semibold">Recipient access withdrawn</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Recipient links are no longer available. Reminders and pending signing are stopped.
+              Completed records and public proof pages remain available.
+            </p>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">Recipient access</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Recipient links remain available until you withdraw access.</p>
+            </div>
+            {canManageRecipients && (
+              <Dialog open={confirmOpen} onOpenChange={(open) => { if (!withdrawing) setConfirmOpen(open); }}>
+                <DialogTrigger asChild>
+                  <Button variant="outline" size="sm"><Ban className="h-3.5 w-3.5" /> Withdraw recipient access</Button>
+                </DialogTrigger>
+                <DialogContent showCloseButton={!withdrawing}>
+                  <DialogHeader>
+                    <DialogTitle>Withdraw all recipient links?</DialogTitle>
+                    <DialogDescription>
+                      This withdraws access for every recipient, stops reminders and cancels pending signing.
+                      Completed records are preserved, and public proof pages remain available.
+                      Downloaded copies and emails already being sent are unaffected.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <DialogFooter>
+                    <Button variant="outline" disabled={withdrawing} onClick={() => setConfirmOpen(false)}>Cancel</Button>
+                    <Button variant="destructive" disabled={withdrawing} onClick={withdrawAccess}>
+                      {withdrawing ? "Withdrawing…" : "Withdraw all recipient links"}
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+            )}
           </div>
         )}
       </div>
@@ -209,7 +294,7 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
                 const viewed = s.status === "viewed";
                 const roleLabel = ROLE_LABEL[s.kind] ?? (s.role === "cc" ? "Copied" : s.role === "viewer" ? "Viewer" : "Signer");
                 return (
-                  <div key={s.token}
+                  <div key={s.id}
                        onDragOver={(e) => { if (dragFrom !== null) { e.preventDefault(); setDragOver(i); } }}
                        onDrop={(e) => {
                          e.preventDefault();
@@ -249,7 +334,7 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
                       <span className="hidden text-xs text-muted-foreground sm:inline">· {[s.title, s.department].filter(Boolean).join(" · ")}</span>
                     )}
                     {s.statusLabel && <span className="text-xs text-muted-foreground">· {s.statusLabel}</span>}
-                    {s.accessCode && <span className="text-xs text-muted-foreground">· code <b>{s.accessCode}</b></span>}
+                    {!accessUnavailable && s.accessCode && <span className="text-xs text-muted-foreground">· code <b>{s.accessCode}</b></span>}
                     {s.remindersSent > 0 && !signed && !declined && (
                       <span className="text-xs text-muted-foreground">
                         · chased {s.remindersSent === 1 ? "once" : `${s.remindersSent} times`}
@@ -262,12 +347,12 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
                           : viewed ? <><Eye className="h-3 w-3 text-blue-600" /> viewed</>
                           : <><Clock className="h-3 w-3" /> pending</>}
                       </Badge>
-                      {!signed && !declined && !inPerson && (
+                      {canManageRecipients && !accessUnavailable && !signed && !declined && !inPerson && (
                         <Button
                           size="icon"
                           variant="ghost"
                           className="h-8 w-8"
-                          disabled={saving === s.id}
+                          disabled={withdrawing || saving === s.id}
                           onClick={() => toggleChasing(s.id, !chasing[s.id])}
                           title={chasing[s.id]
                             ? "Reminders on. Click to stop chasing this recipient."
@@ -280,7 +365,7 @@ export default function EnvelopeShare({ slug, envelope, org, signers, activity }
                             : <BellOff className="h-3.5 w-3.5 text-muted-foreground/40" />}
                         </Button>
                       )}
-                      {!signed && !declined && (
+                      {!accessUnavailable && !withdrawing && s.token && !signed && !declined && (
                         inPerson ? (
                           <>
                             <Button asChild size="sm" className="gap-1.5 text-white" style={{ background: c.solid }}>

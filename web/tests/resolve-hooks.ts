@@ -33,6 +33,16 @@ registerHooks({
       if (found) return { url: pathToFileURL(found).href, shortCircuit: true };
     }
 
+    if (specifier === "server-only" || specifier === "client-only") {
+      const stub = resolvePath(WEB_ROOT, "tests", "stubs", "server-only.js");
+      if (existsSync(stub)) return { url: pathToFileURL(stub).href, shortCircuit: true };
+    }
+
+    if (specifier.startsWith("next/") && !/\.[cm]?js$/.test(specifier)) {
+      const found = firstExisting(resolvePath(WEB_ROOT, "node_modules", specifier));
+      if (found) return { url: pathToFileURL(found).href, shortCircuit: true };
+    }
+
     return nextResolve(specifier, context);
   },
 });

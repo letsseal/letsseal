@@ -1,11 +1,11 @@
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter, type SendMailOptions } from "nodemailer";
 
 export function isMailConfigured(): boolean {
   return !!(process.env.SMTP_HOST && process.env.SMTP_FROM);
 }
 
-let cached: nodemailer.Transporter | null = null;
-function transport(): nodemailer.Transporter {
+let cached: Transporter | null = null;
+function transport(): Transporter {
   if (cached) return cached;
   cached = nodemailer.createTransport({
     host: process.env.SMTP_HOST,
@@ -19,7 +19,7 @@ function transport(): nodemailer.Transporter {
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 
-function send(msg: nodemailer.SendMailOptions) {
+function send(msg: SendMailOptions) {
   const cs = process.env.SES_CONFIGURATION_SET;
   if (!cs) return transport().sendMail(msg);
   return transport().sendMail({

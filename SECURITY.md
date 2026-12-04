@@ -15,7 +15,8 @@ If you would rather use email, write to **security@letsseal.org**. Please put
 "vulnerability report" in the subject.
 
 Do not open a public issue, a pull request, or a discussion for a security
-finding. Do not post it to social media before the fix ships.
+finding. Keep the details private until we publish the corresponding security
+advisory within the reporting window below.
 
 ### What to include
 
@@ -85,14 +86,50 @@ not pursue legal action over it. Stay within these lines:
 
 ## Verifying a release
 
-Every tagged release is sealed by CI: the source archive carries a
-cosign-compatible signature and a SLSA provenance attestation, and its digest is
-timestamped on the public ledger. `SHA256SUMS` covers every published asset. You
-can check all of it with stock `cosign` and `ots`, with no Let's Seal software
-involved. That is the point.
+CI builds the release and submits the source archive's SHA-256 digest for
+Bitcoin anchoring without a Let's Seal credential. The anchor state in
+`sealbot-manifest.json` reflects build time. A `pending` state means the
+timestamp is awaiting confirmation.
+
+Starting with the first release signed under this policy, the maintainer runs
+`ci/sign-release.mjs` locally. It verifies the signed release tag and reproduces
+the source archive contents before requesting a signature from the signing
+service. The maintainer attaches a cosign-compatible signature, certificate chain
+and SLSA provenance. The provenance records the release operator as the builder
+and uses the build type
+`https://letsseal.org/provenance/release-source-verification/v1`.
+See [release signing](docs/release-signing.md) for the operator workflow.
+
+v0.1.0 predates this policy. It was signed in CI and uses different asset
+names: `letsseal-0.1.0.tar.gz` with `.cosign.bundle` and `.att.bundle`. For
+every release, `SHA256SUMS` covers all published build assets and the Bitcoin
+anchor covers the source archive.
+
+For releases signed under this policy, run these commands alongside the
+downloaded assets, substituting the release version. Prefer a trusted root
+extracted from signed trust metadata with reviewed pins. The example uses the
+HTTPS fallback.
+
+```sh
+archive=letsseal-source-VERSION.tar.gz
+sha256sum --check --ignore-missing SHA256SUMS
+curl -fsSLo letsseal-trusted-root.json https://app.letsseal.org/trusted_root.json
+cosign verify-blob --bundle "$archive.cosign.bundle" \
+  --trusted-root letsseal-trusted-root.json --new-bundle-format \
+  --certificate-identity https://letsseal.org/o/letsseal \
+  --certificate-oidc-issuer-regexp '.*' --insecure-ignore-sct "$archive"
+cosign verify-blob-attestation --bundle "$archive.att.bundle" \
+  --trusted-root letsseal-trusted-root.json --new-bundle-format \
+  --certificate-identity https://letsseal.org/o/letsseal \
+  --certificate-oidc-issuer-regexp '.*' --insecure-ignore-sct \
+  --type https://slsa.dev/provenance/v1 --check-claims=true "$archive"
+digest=$(sha256sum "$archive" | cut -d ' ' -f 1)
+curl -fsSLo "$archive.ots" "https://app.letsseal.org/api/anchor/$digest"
+ots verify "$archive.ots"
+```
 
 ## Supported versions
 
-Let's Seal ships from `main` and the hosted service tracks it. Security fixes
-land on `main` and in the next tagged release. Older tags receive fixes only when
+Security fixes land on `main` and in the next tagged release. The hosted service
+is deployed separately through an explicit operator action. Older tags receive fixes only when
 a self-hosting adopter is known to be pinned to one.

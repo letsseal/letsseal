@@ -33,13 +33,13 @@ export async function dueReminders(now: Date = new Date()): Promise<DueReminder[
       invitedAt: { not: null },
       remindersSent: { lt: REMINDER_MAX },
       remindersEnabled: true,
-      envelope: { status: "sent" },
+      envelope: { status: "sent", recipientAccessRevokedAt: null },
     },
     select: {
       id: true, name: true, email: true, role: true, status: true,
       invitedAt: true, lastReminderAt: true, remindersSent: true, viewedAt: true,
       envelope: {
-        select: { id: true, title: true, status: true, org: { select: { name: true } } },
+        select: { id: true, title: true, status: true, recipientAccessRevokedAt: true, org: { select: { name: true } } },
       },
     },
     orderBy: { invitedAt: "asc" },
@@ -93,7 +93,7 @@ export async function runReminders(opts: { dryRun?: boolean; limit?: number; sig
         token: true, status: true, remindersSent: true, remindersEnabled: true,
         envelope: {
           select: {
-            id: true, title: true, status: true,
+            id: true, title: true, status: true, recipientAccessRevokedAt: true,
             org: {
               select: {
                 id: true, name: true, slug: true, status: true,
@@ -109,7 +109,7 @@ export async function runReminders(opts: { dryRun?: boolean; limit?: number; sig
     if (signer.status === "signed" || signer.status === "declined") {
       result.skipped.push({ email: d.email, reason: `already ${signer.status}` }); continue;
     }
-    if (signer.envelope.status !== "sent") {
+    if (signer.envelope.status !== "sent" || signer.envelope.recipientAccessRevokedAt) {
       result.skipped.push({ email: d.email, reason: `envelope is ${signer.envelope.status}` }); continue;
     }
     if (signer.remindersSent >= REMINDER_MAX) {
@@ -123,6 +123,9 @@ export async function runReminders(opts: { dryRun?: boolean; limit?: number; sig
     if (!gate.ok) { result.skipped.push({ email: d.email, reason: gate.reason ?? "sending blocked" }); continue; }
 
     if (dryRun) { result.sent++; continue; }
+
+    const current = await db.signer.count({ where: { id: d.signerId, token: signer.token, remindersEnabled: true, envelope: { status: "sent", recipientAccessRevokedAt: null } } });
+    if (!current) { result.skipped.push({ email: d.email, reason: "recipient access unavailable" }); continue; }
 
     let emailed = false;
     try {

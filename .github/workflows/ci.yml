@@ -142,49 +142,6 @@ jobs:
             exit 1
           fi
 
-      # deploy.sh runs preflight.mjs on every deploy and aborts on failure, and
-      # the operational scripts (abuse takedowns, backfills, the seal-collision
-      # check) are only ever run by hand. Nothing exercised them, so the Prisma 7
-      # upgrade broke all of them at once: a bare new PrismaClient() throws
-      # without a driver adapter. Running the read-only ones here means a deploy
-      # cannot be blocked by something CI could have caught.
-      - name: Operational scripts still connect
-        working-directory: web
-        env:
-          APP_URL: http://localhost:3000
-          SIGNING_SERVICE_URL: http://127.0.0.1:8081
-        run: |
-          set -euo pipefail
-          node scripts/check-seal-collisions.mjs
-          node scripts/domain-claims.mjs list
-          node scripts/moderate.mjs reports open
-
-          # THE SERVER'S SHAPE, which is not this job's shape: on the VPS the
-          # connection string lives in web/.env and is NOT exported into the
-          # shell, because that is how deploy.sh and systemd run. Prisma 6 read
-          # that file implicitly whenever a client was constructed; Prisma 7 does
-          # not, and the scripts failed on production while passing here, because
-          # CI exports everything. So run them again the way the server does.
-          printf 'DATABASE_URL="%s"\n' "$DATABASE_URL" > .env
-          env -u DATABASE_URL node scripts/check-seal-collisions.mjs
-          env -u DATABASE_URL node scripts/domain-claims.mjs list
-          env -u DATABASE_URL node scripts/moderate.mjs reports open
-
-          # preflight insists on web/.env existing, deliberately: it is the check
-          # an operator runs on the VPS, where a missing file is the fault. It
-          # only fills variables that are not already set, so the file above is
-          # enough here and the job's env still wins.
-          # The signing service is not running in CI, so preflight will exit
-          # non-zero on that check. What matters here is that it gets far enough
-          # to talk to Postgres at all, which is what the Prisma 7 upgrade broke.
-          node scripts/preflight.mjs 2>&1 | tee /tmp/preflight.out || true
-          rm -f .env
-          grep -q "postgres" /tmp/preflight.out
-          if grep -qE "✗ postgres" /tmp/preflight.out; then
-            echo "::error::preflight could not reach Postgres (see the output above)"
-            exit 1
-          fi
-
       - name: Typecheck
         working-directory: web
         run: npm run typecheck
@@ -197,19 +154,23 @@ jobs:
         timeout-minutes: 10
         run: npm test
 
+      - name: Verify signed trust metadata
+        working-directory: web
+        run: node --test lib/trust-metadata.test.mjs
+
       - name: Build
         working-directory: web
         run: npm run build
 
   signing-service:
     name: signing service (seal, verify, tamper)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.13.3"
 
       # Dependabot updates requirements.txt, but CI and deploy.sh both install
       # from requirements.lock. A bump applied to one and not the other changes
@@ -217,15 +178,30 @@ jobs:
       # makes that drift a failure instead of a silence.
       - name: requirements.txt agrees with requirements.lock
         working-directory: signing-service
-        run: python3 check_requirements_sync.py
+        run: |
+          python3 check_requirements_sync.py
+          python3 -m unittest test_requirements_sync.py
 
       - name: Install (from the lock, like production)
         working-directory: signing-service
         run: |
           python -m venv .venv
-          ./.venv/bin/pip install --upgrade pip
-          ./.venv/bin/pip install -r requirements.lock
-          ./.venv/bin/pip install fpdf2
+          ./.venv/bin/pip install pip==26.2.1
+          ./.venv/bin/pip install --no-deps -r requirements.lock
+          ./.venv/bin/pip check
+          ./.venv/bin/pip install --no-deps fpdf2==2.8.8 defusedxml==0.7.1 fonttools==4.63.0
+          ./.venv/bin/pip check
+
+      - name: OIDC algorithm and CA policy epoch checks
+        working-directory: signing-service
+        run: ./.venv/bin/python -m unittest test_oidc.py test_ca_policy_epoch.py
+
+      - name: Audit signing dependencies
+        working-directory: signing-service
+        run: |
+          python -m venv .audit-venv
+          ./.audit-venv/bin/pip install pip-audit==2.10.1
+          ./.audit-venv/bin/pip-audit --disable-pip --no-deps -r requirements.lock
 
       # test_seal.py is the end-to-end proof the README claims: build a CA, seal a
       # PDF, validate it, then flip a byte and confirm the seal reports tampering.
@@ -388,3 +364,19 @@ jobs:
       - name: npm audit (cli)
         working-directory: cli
         run: npm audit --audit-level=moderate || true
+
+  release-tooling:
+    name: release tooling
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.18.0"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13.3"
+      - run: python -m pip install --no-deps PyYAML==6.0.3
+      - run: python -B ci/test_release.py

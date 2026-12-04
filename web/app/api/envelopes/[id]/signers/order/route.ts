@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
-import { appendAudit } from "@/lib/audit";
+import { appendAuditInTransaction } from "@/lib/audit";
 import { apiUser, userOwnsEnvelope } from "@/lib/auth-helpers";
+import { lockEnvelope } from "@/lib/recipient-access";
 import { advanceSequence } from "@/lib/envelope-routing";
 
 export async function PATCH(
@@ -21,10 +22,12 @@ export async function PATCH(
     return NextResponse.json({ error: "signerIds must be an array of signer ids" }, { status: 400 });
   }
 
-  const envelope = await db.envelope.findUnique({
+  const response = await db.$transaction(async (tx) => {
+    await lockEnvelope(tx, id);
+  const envelope = await tx.envelope.findUnique({
     where: { id },
     select: {
-      status: true, sequential: true,
+      status: true, sequential: true, recipientAccessRevokedAt: true,
       signers: {
         orderBy: { order: "asc" },
         select: { id: true, name: true, status: true, invitedAt: true, order: true },
@@ -32,7 +35,7 @@ export async function PATCH(
     },
   });
   if (!envelope) return NextResponse.json({ error: "not found" }, { status: 404 });
-  if (envelope.status === "completed" || envelope.status === "voided") {
+  if (envelope.status === "completed" || envelope.status === "voided" || envelope.recipientAccessRevokedAt) {
     return NextResponse.json({ error: `a ${envelope.status} document cannot be reordered` }, { status: 409 });
   }
 
@@ -71,20 +74,19 @@ export async function PATCH(
   }
 
   const previous = envelope.signers.map((s) => s.name).join(", ");
-  await db.$transaction(
-    ids.map((sid, i) => db.signer.update({ where: { id: sid }, data: { order: i + 1 } })),
-  );
+  for (const [i, sid] of ids.entries()) await tx.signer.update({ where: { id: sid }, data: { order: i + 1 } });
 
   const byId = new Map(envelope.signers.map((s) => [s.id, s.name]));
   const now = ids.map((sid) => byId.get(sid)).join(", ");
   if (previous !== now) {
-    await appendAudit(id, userId, "signers_reordered", { details: `${previous} -> ${now}` });
+    await appendAuditInTransaction(tx, id, userId, "signers_reordered", { details: `${previous} -> ${now}` });
   }
-
-  if (envelope.status === "sent") await advanceSequence(id);
 
   return NextResponse.json({
     ok: true,
     order: ids.map((sid, i) => ({ signerId: sid, name: byId.get(sid), order: i + 1, locked: contacted.has(sid) })),
   });
+  }, { maxWait: 15_000, timeout: 20_000 });
+  if (response.ok) await advanceSequence(id);
+  return response;
 }
