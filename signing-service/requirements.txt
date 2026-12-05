@@ -1,7 +1,7 @@
 pyHanko[pkcs11,image-support]==0.35.2
 fastapi==0.140.0
 uvicorn[standard]==0.51.0
-python-multipart==0.0.32
+python-multipart==0.0.34
 opentimestamps-client==0.7.2
 c2pa-python==0.37.1
 signxml==5.1.0
