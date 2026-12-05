@@ -17,7 +17,6 @@ export const dynamic = "force-dynamic";
 
 const isHash = (s: string) => /^[0-9a-f]{64}$/.test(s);
 
-// Pull the predicate type (SPDX / CycloneDX / SLSA / …) out of a stored
 async function attestationPredicateType(rec: { id: string; sha256: string }): Promise<string> {
   try {
     const raw = await readSidecar(rec, "attestation.bundle");

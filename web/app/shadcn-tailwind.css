@@ -1,19 +1,3 @@
-/*
- * Vendored from the `shadcn` package (v4.14.1, MIT, Copyright (c) 2023 shadcn):
- * node_modules/shadcn/dist/tailwind.css
- *
- * Why vendored rather than imported: the only thing this project needed from
- * that package was this one static CSS file, but depending on it pulled in the
- * Model Context Protocol SDK and an HTTP server underneath it, which is a large
- * and entirely unrelated attack surface to carry for a stylesheet (and was the
- * source of the repository's only remaining advisories). The file has no runtime
- * code: it is Tailwind v4 custom variants and utilities.
- *
- * To refresh: npx shadcn@latest ...  or
- *   npm pack shadcn@<version> && tar -xOf shadcn-<version>.tgz package/dist/tailwind.css
- * then re-apply this header.
- */
-
 @theme inline {
   @keyframes accordion-down {
     from {
@@ -40,7 +24,6 @@
   }
 }
 
-/* Custom variants */
 @custom-variant data-open {
   &:where([data-state="open"]),
   &:where([data-open]:not([data-open="false"])) {
@@ -110,7 +93,6 @@
   }
 }
 
-/* scroll-fade */
 @property --scroll-fade-t {
   syntax: "<length-percentage>";
   inherits: false;
@@ -534,7 +516,6 @@
   --scroll-fade-mask: none;
 }
 
-/* shimmer */
 @property --shimmer-angle {
   syntax: "<angle>";
   inherits: true;

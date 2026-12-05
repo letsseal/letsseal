@@ -8,17 +8,17 @@ datasource db {
 
 model Organization {
   id              String    @id @default(cuid())
-  slug            String    @unique // maps to ca/out/orgs/<slug>/signing.p12
+  slug            String    @unique
   name            String
-  logoUrl         String? // data URL or path to uploaded logo
-  brandColor      String    @default("#111827") // primary brand colour
-  accentColor     String    @default("#2563eb") // secondary/accent
+  logoUrl         String?
+  brandColor      String    @default("#111827")
+  accentColor     String    @default("#2563eb")
   fromEmail       String?
-  domain          String? // custom domain for signing links
+  domain          String?
   createdAt       DateTime  @default(now())
   sendingEnabled  Boolean   @default(true)
   sendingTrusted  Boolean   @default(false)
-  status          String    @default("active") // active | suspended
+  status          String    @default("active")
   suspendedAt     DateTime?
   suspendedReason String?
 
@@ -41,13 +41,13 @@ model Organization {
 
 model Tenant {
   id                String    @id @default(cuid())
-  slug              String    @unique // for URLs/admin, NOT a cert selector
-  name              String // "ACME Group" / the business name
-  status            String    @default("active") // active | suspended
+  slug              String    @unique
+  name              String
+  status            String    @default("active")
   enterprise        Boolean   @default(false)
-  verifiedDomain    String?   @unique // e.g. "mckinsey.com", the brand's identity anchor
+  verifiedDomain    String?   @unique
   domainVerifiedAt  DateTime?
-  domainVerifiedVia String? // dns | email | operator
+  domainVerifiedVia String?
   createdAt         DateTime  @default(now())
 
   memberships   TenantMembership[]
@@ -57,11 +57,11 @@ model Tenant {
 
 model DomainClaim {
   id         String    @id @default(cuid())
-  domain     String    @unique // normalised ASCII/punycode
-  tenantId   String? // the account that holds the lock
-  orgId      String? // the org that verified it (informational; may be cleared)
+  domain     String    @unique
+  tenantId   String?
+  orgId      String?
   verifiedAt DateTime  @default(now())
-  releasedAt DateTime? // operator-only release; null = active lock
+  releasedAt DateTime?
   createdAt  DateTime  @default(now())
 
   @@index([tenantId])
@@ -73,12 +73,12 @@ model Invitation {
   tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   orgId       String?
   org         Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  email       String // who it was sent to (informational; accept binds to the signed-in user)
-  role        String // account: owner|admin|member — entity: admin|signer|viewer
+  email       String
+  role        String
   token       String        @unique
   invitedById String
   invitedBy   User          @relation("SentInvitations", fields: [invitedById], references: [id])
-  status      String        @default("pending") // pending | accepted | revoked | expired
+  status      String        @default("pending")
   createdAt   DateTime      @default(now())
   expiresAt   DateTime
   acceptedAt  DateTime?
@@ -91,7 +91,7 @@ model TenantMembership {
   id        String   @id @default(cuid())
   userId    String
   tenantId  String
-  role      String   @default("owner") // owner | admin | billing | member
+  role      String   @default("owner")
   createdAt DateTime @default(now())
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -105,11 +105,11 @@ model AbuseReport {
   id            String       @id @default(cuid())
   orgId         String
   org           Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  category      String // impersonation | fraud | phishing | other
-  detail        String? // reporter's description
-  reporterEmail String? // optional, so the operator can follow up
-  proofHash     String? // the /d/<hash> the reporter was viewing, if any
-  status        String       @default("open") // open | actioned | dismissed
+  category      String
+  detail        String?
+  reporterEmail String?
+  proofHash     String?
+  status        String       @default("open")
   createdAt     DateTime     @default(now())
   handledAt     DateTime?
   handledNote   String?
@@ -122,11 +122,11 @@ model DomainChallenge {
   id          String       @id @default(cuid())
   orgId       String
   org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  domain      String // normalised, lowercase
-  method      String // dns | email
-  token       String       @unique // random challenge secret
-  emailTarget String? // email method: the controller alias it was sent to
-  status      String       @default("pending") // pending | verified | expired
+  domain      String
+  method      String
+  token       String       @unique
+  emailTarget String?
+  status      String       @default("pending")
   createdAt   DateTime     @default(now())
   expiresAt   DateTime
   verifiedAt  DateTime?
@@ -140,7 +140,7 @@ model EmailSend {
   orgId     String
   org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   to        String
-  kind      String // invite | credential | completed | completed_sender
+  kind      String
   createdAt DateTime     @default(now())
 
   @@index([orgId, createdAt])
@@ -151,14 +151,14 @@ model Credential {
   orgId          String
   org            Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   recipientName  String
-  recipientEmail String? // if set, we email them their verification link
-  credType       String       @default("Certificate") // e.g. "Certificate of Completion", "CPD", "Licence"
-  title          String // the subject, e.g. "Advanced First Aid"
-  credentialCode String? // the issuer's own reference/number
+  recipientEmail String?
+  credType       String       @default("Certificate")
+  title          String
+  credentialCode String?
   description    String?
   issuedOn       DateTime     @default(now())
   expiresOn      DateTime?
-  sha256         String?      @unique // links to the sealed PDF → /d/<sha256>
+  sha256         String?      @unique
   revokedAt      DateTime?
   revokedReason  String?
   createdAt      DateTime     @default(now())
@@ -170,14 +170,14 @@ model ApiKey {
   id         String       @id @default(cuid())
   orgId      String
   org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  name       String // human label, e.g. "CI pipeline"
-  prefix     String // shown for identification, e.g. "sk_live_a1b2c3d4"
-  lastFour   String // last 4 chars of the secret, for display
-  hash       String       @unique // sha256(full secret) — the only stored form
-  scopes     String       @default("seal,verify,anchor") // csv of allowed actions
+  name       String
+  prefix     String
+  lastFour   String
+  hash       String       @unique
+  scopes     String       @default("seal,verify,anchor")
   createdAt  DateTime     @default(now())
   lastUsedAt DateTime?
-  revokedAt  DateTime? // soft-revoke; a revoked key is rejected
+  revokedAt  DateTime?
 
   @@index([orgId])
 }
@@ -189,9 +189,9 @@ model User {
   email          String    @unique
   emailVerified  DateTime?
   image          String?
-  passwordHash   String? // argon2 hash for credentials sign-in (null = OAuth-only)
-  title          String? // e.g. "Senior Director"
-  department     String? // e.g. "Finance"
+  passwordHash   String?
+  title          String?
+  department     String?
   sessionVersion Int       @default(0)
   createdAt      DateTime  @default(now())
 
@@ -206,7 +206,7 @@ model Membership {
   id        String   @id @default(cuid())
   userId    String
   orgId     String
-  role      String   @default("owner") // owner | admin | member
+  role      String   @default("owner")
   createdAt DateTime @default(now())
 
   user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -255,9 +255,9 @@ model Template {
   orgId     String
   org       Organization @relation(fields: [orgId], references: [id])
   name      String
-  pdfPath   String // path/key of the original uploaded PDF
+  pdfPath   String
   pageCount Int
-  fields    Field[] // template-level field definitions
+  fields    Field[]
   envelopes Envelope[]
   createdAt DateTime     @default(now())
 
@@ -271,10 +271,10 @@ model Envelope {
   templateId  String?
   template    Template?    @relation(fields: [templateId], references: [id])
   title       String
-  message     String? // optional note to recipients, shown in the invite email
-  sequential  Boolean      @default(false) // enforce signing order (route one at a time)
-  status      String       @default("draft") // draft|sent|completed|voided
-  pdfPath     String // working copy being filled in
+  message     String?
+  sequential  Boolean      @default(false)
+  status      String       @default("draft")
+  pdfPath     String
   createdAt   DateTime     @default(now())
   completedAt DateTime?
   recipientAccessRevokedAt DateTime?
@@ -294,18 +294,18 @@ model Signer {
   envelopeId  String
   envelope    Envelope  @relation(fields: [envelopeId], references: [id])
   name        String
-  email       String? // null => in-person / kiosk signer
-  title       String? // job role / seniority, e.g. "Senior Director"
-  department  String? // e.g. "Finance", "Legal"
-  kind        String    @default("remote") // remote | in_person | kiosk
-  role        String    @default("signer") // signer | in_person | cc | viewer (routing role, NOT job title)
-  order       Int       @default(1) // routing order (for sequential signing)
-  token       String    @unique // tokenized signing-link secret
-  status      String    @default("pending") // pending|viewed|signed|declined
-  invitedAt   DateTime? // when this recipient's signing invite was sent (sequential routing)
-  viewedAt    DateTime? // first time this recipient opened their signing link
-  accessCode  String? // shared code / SMS OTP
-  idPhotoPath String? // captured ID or photo of signer
+  email       String?
+  title       String?
+  department  String?
+  kind        String    @default("remote")
+  role        String    @default("signer")
+  order       Int       @default(1)
+  token       String    @unique
+  status      String    @default("pending")
+  invitedAt   DateTime?
+  viewedAt    DateTime?
+  accessCode  String?
+  idPhotoPath String?
   signedAt    DateTime?
   remindersSent  Int       @default(0)
   lastReminderAt DateTime?
@@ -326,14 +326,14 @@ model Field {
   envelope   Envelope? @relation(fields: [envelopeId], references: [id])
   signerId   String?
   signer     Signer?   @relation(fields: [signerId], references: [id])
-  type       String // signature|initials|date|text|checkbox
-  label      String? // custom prompt shown on the box, e.g. "Full legal name"
+  type       String
+  label      String?
   page       Int
-  x          Float // normalized 0..1 coordinates so it scales with render
+  x          Float
   y          Float
   w          Float
   h          Float
-  value      String? // filled value / signature image ref
+  value      String?
   required   Boolean   @default(true)
 
   @@index([envelopeId])
@@ -345,12 +345,12 @@ model AuditEvent {
   id         String   @id @default(cuid())
   envelopeId String
   envelope   Envelope @relation(fields: [envelopeId], references: [id])
-  seq        Int // 1-based position within this envelope's chain
-  actor      String // signer id, user id, or "system"
-  action     String // created|viewed|field_filled|signed|sealed|verified
+  seq        Int
+  actor      String
+  action     String
   ip         String?
   userAgent  String?
-  prevHash   String? // hash chain: sha256(prevHash + this event)
+  prevHash   String?
   hash       String
   createdAt  DateTime @default(now())
 
@@ -361,22 +361,22 @@ model AuditEvent {
 model Anchor {
   id             String   @id @default(cuid())
   sha256         String   @unique
-  proofCode      String?  @unique // short human-typable code -> verify.letsseal.org/v/<code>
-  label          String? // optional filename/description supplied by the caller
-  otsProof       String? // base64 proof blob (for Bitcoin, the .ots proof)
-  anchorState    String   @default("pending") // pending | confirmed
-  anchorProvider String   @default("bitcoin") // which decentralized ledger anchored this
-  btcBlock       Int? // ledger reference (Bitcoin block height) once confirmed
+  proofCode      String?  @unique
+  label          String?
+  otsProof       String?
+  anchorState    String   @default("pending")
+  anchorProvider String   @default("bitcoin")
+  btcBlock       Int?
   createdAt      DateTime @default(now())
 
   @@index([anchorState, createdAt])
 }
 
 model LogEntry {
-  idx       Int      @id @default(autoincrement()) // monotonic; tree order
-  leafHash  String   @unique // hex SHA256(0x00 || payload)
-  payload   String // canonical JSON: {v,sha256,sealType,certCN,ts}
-  sha256    String // the sealed artifact digest (lookup)
+  idx       Int      @id @default(autoincrement())
+  leafHash  String   @unique
+  payload   String
+  sha256    String
   sealType  String
   createdAt DateTime @default(now())
 
@@ -385,11 +385,11 @@ model LogEntry {
 
 model TreeHead {
   id          String   @id @default(cuid())
-  treeSize    Int // number of leaves covered
-  rootHash    String // hex Merkle root
-  signature   String // base64 STH signature by the log key
-  otsProof    String? // base64 OTS proof anchoring the root
-  anchorState String   @default("none") // none | pending | confirmed
+  treeSize    Int
+  rootHash    String
+  signature   String
+  otsProof    String?
+  anchorState String   @default("none")
   btcBlock    Int?
   createdAt   DateTime @default(now())
 
@@ -402,22 +402,22 @@ model SealedDocument {
   envelope       Envelope?     @relation(fields: [envelopeId], references: [id])
   orgId          String?
   org            Organization? @relation(fields: [orgId], references: [id])
-  source         String        @default("envelope") // envelope | api
-  title          String? // hosted docs only (envelopes carry their own title)
+  source         String        @default("envelope")
+  title          String?
   retain         Boolean       @default(false)
-  sealType       String        @default("pades") // pades (embedded) | detached (CAdES .sig)
-  pdfPath        String? // present for pades seals; null for detached
-  detachedSig    String? // base64 detached CMS signature, present for detached seals
+  sealType       String        @default("pades")
+  pdfPath        String?
+  detachedSig    String?
   sha256         String
-  proofCode      String?       @unique // short human-typable code -> verify.letsseal.org/v/<code>
+  proofCode      String?       @unique
   certCN         String
-  oidcProvider   String? // google | github | microsoft | ...
-  oidcIssuer     String? // the OIDC issuer URL that verified the signer
+  oidcProvider   String?
+  oidcIssuer     String?
   sealedAt       DateTime      @default(now())
-  otsProof       String? // base64 proof blob (for Bitcoin, the .ots proof)
-  anchorState    String        @default("none") // none | pending | confirmed
-  anchorProvider String        @default("bitcoin") // which decentralized ledger anchored this
-  btcBlock       Int? // ledger reference (Bitcoin block height) once confirmed
+  otsProof       String?
+  anchorState    String        @default("none")
+  anchorProvider String        @default("bitcoin")
+  btcBlock       Int?
 
   @@unique([orgId, sha256, sealType])
   @@index([sha256])

@@ -1,14 +1,3 @@
-// Minimal OCI registry client (sync, ureq) — just enough to push cosign-format
-// signatures/attestations next to an image, so `cosign verify <image>` works.
-//
-// Design: the registry holds the artifacts; the Let's Seal signing service holds
-// the key. sealbot resolves the image digest here, has the service sign the
-// cosign payload, then constructs + pushes the `.sig` OCI image. No signing
-// happens in this file — it is pure registry plumbing.
-// Two helpers here take more parameters than clippy's default of seven. They
-// mirror an OCI registry request (registry, repo, reference, media type, auth,
-// and so on), so the arguments are genuinely independent rather than a struct
-// waiting to be extracted, and splitting the signature would obscure that.
 #![allow(clippy::too_many_arguments)]
 
 use base64::Engine;
@@ -19,7 +8,6 @@ pub const OCI_CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 pub const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 pub const COSIGN_LAYER: &str = "application/vnd.dev.cosign.simplesigning.v1+json";
 pub const DSSE_LAYER: &str = "application/vnd.dsse.envelope.v1+json";
-// Accept both OCI and Docker manifest + index media types when resolving a ref.
 const MANIFEST_ACCEPT: &str = "application/vnd.oci.image.manifest.v1+json, \
 application/vnd.oci.image.index.v1+json, \
 application/vnd.docker.distribution.manifest.v2+json, \
@@ -28,7 +16,6 @@ application/vnd.docker.distribution.manifest.list.v2+json";
 pub fn sha256_digest(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(bytes);
-    // Encode the SHA-256 bytes as lowercase hexadecimal for an OCI digest.
     format!("sha256:{}", hex::encode(h.finalize()))
 }
 
@@ -36,19 +23,15 @@ fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-/// A parsed image reference: registry host, repository, and a tag-or-digest.
 pub struct ImageRef {
     pub registry: String,
     pub repo: String,
-    pub reference: String, // a tag, or "sha256:..."
+    pub reference: String,
 }
 
 impl ImageRef {
     pub fn parse(image: &str) -> Result<ImageRef, String> {
         let (registry, rest) = match image.split_once('/') {
-            // The first segment is a registry only if it looks like a host
-            // (has a dot or port, or is localhost). Otherwise it's a Docker Hub
-            // short name, which we do not special-case — require an explicit host.
             Some((first, rest))
                 if first.contains('.') || first.contains(':') || first == "localhost" =>
             {
@@ -58,8 +41,6 @@ impl ImageRef {
                 "image must include a registry host, e.g. ttl.sh/{image} or ghcr.io/org/{image}"
             )),
         };
-        // Split repo from the tag/digest. A digest uses '@'; a tag is a ':' AFTER
-        // the last '/' (so a registry port earlier in the string isn't mistaken).
         let (repo, reference) = if let Some((r, d)) = rest.split_once('@') {
             (r.to_string(), d.to_string())
         } else {
@@ -85,8 +66,6 @@ impl ImageRef {
     }
 }
 
-/// Registry client with per-repo bearer-token caching + optional Basic creds
-/// (SEALBOT_REGISTRY_USER / _PASS) for the token fetch on private registries.
 pub struct Client {
     tokens: HashMap<String, String>,
     user: Option<String>,
@@ -99,7 +78,6 @@ impl Client {
         Client { tokens: HashMap::new(), user: ne("SEALBOT_REGISTRY_USER"), pass: ne("SEALBOT_REGISTRY_PASS") }
     }
 
-    // Fetch a bearer token for a WWW-Authenticate challenge, caching per repo.
     fn fetch_token(&mut self, repo: &str, challenge: &str) -> Option<String> {
         if let Some(t) = self.tokens.get(repo) {
             return Some(t.clone());
@@ -115,9 +93,6 @@ impl Client {
         }
         let mut req = ureq::get(&url);
         if let (Some(u), Some(p)) = (&self.user, &self.pass) {
-            // Only hand Basic credentials to an https auth realm. A hostile registry
-            // can dictate the realm in its 401, so an http (or attacker) realm would
-            // otherwise harvest the registry password in cleartext.
             if !realm.to_ascii_lowercase().starts_with("https://") {
                 eprintln!("sealbot: refusing to send registry credentials to a non-https auth realm ({realm})");
                 return None;
@@ -131,7 +106,6 @@ impl Client {
         Some(tok)
     }
 
-    // Issue a request, transparently handling a one-shot 401 bearer challenge.
     fn send(
         &mut self,
         method: &str,
@@ -157,7 +131,7 @@ impl Client {
                 Err(ureq::Error::Status(401, resp)) if attempt == 0 => {
                     let ch = resp.header("WWW-Authenticate").unwrap_or("").to_string();
                     if ch.to_ascii_lowercase().starts_with("bearer") && self.fetch_token(repo, &ch).is_some() {
-                        continue; // retry with the token
+                        continue;
                     }
                     return Err("401 unauthorized (registry auth failed)".into());
                 }
@@ -170,10 +144,6 @@ impl Client {
         Err("registry request failed".into())
     }
 
-    /// Resolve a reference to its manifest digest (the thing cosign signs). The
-    /// digest is ALWAYS recomputed from the served manifest bytes; the registry's
-    /// Docker-Content-Digest header and any digest pinned in the ref must match it,
-    /// so a hostile/MITM'd registry cannot get us to sign content we did not hash.
     pub fn resolve_digest(&mut self, r: &ImageRef) -> Result<String, String> {
         let url = format!("{}/manifests/{}", r.base(), r.reference);
         let resp = self.send("GET", &url, &r.repo, &[("Accept", MANIFEST_ACCEPT)], None)?;
@@ -197,7 +167,6 @@ impl Client {
         matches!(self.send("HEAD", &url, &r.repo, &[], None), Ok(resp) if resp.status() == 200)
     }
 
-    /// Push a blob (monolithic: POST an upload, then PUT with the digest).
     pub fn push_blob(&mut self, r: &ImageRef, content: &[u8]) -> Result<String, String> {
         let digest = sha256_digest(content);
         if self.blob_exists(r, &digest) {
@@ -215,7 +184,6 @@ impl Client {
         Ok(digest)
     }
 
-    /// Push a manifest under a tag; returns its digest.
     pub fn push_manifest(&mut self, r: &ImageRef, tag: &str, manifest: &[u8], media_type: &str) -> Result<String, String> {
         let url = format!("{}/manifests/{}", r.base(), tag);
         let resp = self.send("PUT", &url, &r.repo, &[("Content-Type", media_type)], Some(manifest))?;
@@ -226,8 +194,6 @@ impl Client {
     }
 }
 
-/// The cosign "simple signing" payload signed for an image signature. Keys are
-/// emitted in the exact order cosign canonicalizes them.
 pub fn simple_signing_payload(registry: &str, repo: &str, manifest_digest: &str) -> Vec<u8> {
     let v = serde_json::json!({
         "critical": {
@@ -237,14 +203,9 @@ pub fn simple_signing_payload(registry: &str, repo: &str, manifest_digest: &str)
         },
         "optional": serde_json::Value::Null,
     });
-    // serde_json::to_vec sorts object keys? No — preserve insertion via to_string
-    // with a canonical layout matching cosign (sorted keys). cosign uses Go's
-    // json.Marshal (sorted map keys), so sort here.
     canonical_json(&v).into_bytes()
 }
 
-/// Build the `.sig` manifest (config `{}` + one cosign layer carrying the payload
-/// with the signature/cert/chain annotations). Returns (manifest_bytes, tag).
 pub fn signature_manifest(
     payload_digest: &str,
     payload_len: usize,
@@ -275,9 +236,6 @@ pub fn signature_manifest(
     (bytes, tag)
 }
 
-/// Build the `.att` manifest: one layer carrying the DSSE envelope, tagged
-/// `sha256-<imgdigest>.att`. cosign reads `.att` like `.sig`, so the layer needs
-/// the signature + cert annotations even though the sig also lives in the DSSE.
 pub fn attestation_manifest(
     dsse_digest: &str,
     dsse_len: usize,
@@ -310,8 +268,6 @@ pub fn attestation_manifest(
     (bytes, tag)
 }
 
-// Go-compatible canonical JSON: object keys sorted lexicographically. cosign
-// verifies the payload it re-marshals, so our bytes must match Go's json.Marshal.
 fn canonical_json(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::Object(map) => {
@@ -332,7 +288,6 @@ fn canonical_json(v: &serde_json::Value) -> String {
 }
 
 fn parse_challenge(h: &str) -> HashMap<String, String> {
-    // Bearer realm="...",service="...",scope="..."
     let mut out = HashMap::new();
     let body = h.trim_start_matches(|c: char| c.is_alphabetic()).trim();
     for part in split_kv(body) {
@@ -343,7 +298,6 @@ fn parse_challenge(h: &str) -> HashMap<String, String> {
     out
 }
 
-// Split on commas that are not inside quotes.
 fn split_kv(s: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut cur = String::new();
@@ -374,10 +328,6 @@ use std::io::Read;
 mod digest_tests {
     use super::sha256_digest;
 
-    // Known-answer tests. sha256_digest produces the content digest an OCI
-    // registry is addressed by, so a change in its output would not fail loudly:
-    // it would silently look up the wrong object and break cosign interop. These
-    // vectors are the standard SHA-256 answers, independent of any crate version.
     #[test]
     fn matches_known_sha256_vectors() {
         assert_eq!(

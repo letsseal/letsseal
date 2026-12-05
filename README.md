@@ -236,7 +236,13 @@ cd signing-service && python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt && uvicorn main:app --port 8081
 
 # 3. Web app: dashboard, hosted API, verification portal, site
-cd ../web && npm install && cp .env.example .env   # fill in the values
+cd ../web && npm install && cp .env.example .env
+```
+
+Fill in the values using the [web environment reference](web/ENVIRONMENT.md) and
+the [signing service environment reference](signing-service/ENVIRONMENT.md).
+
+```bash
 npx prisma migrate deploy && npm run dev            # http://localhost:3000
 ```
 
@@ -296,5 +302,6 @@ Authenticity is infrastructure. It shouldn't be for rent. Proving a file is real
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The SEAL specification is free to implement.
+See [third-party notices](THIRD-PARTY-NOTICES.md) for vendored code licences.
 
 Created and maintained by [**nsokin**](https://github.com/nsokin). Let's Seal is a project of [Experimental Open Works](https://xowx.org).

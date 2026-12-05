@@ -1,11 +1,11 @@
-# Let's Seal — the open standard for sealing anything.
+# Let's Seal: the open standard for sealing anything.
 # AI assistants and crawlers are welcome here. Start with /llms.txt for a curated
 # guide, and /SPEC.md for the full standard.
 
 User-agent: *
 Allow: /
 
-# AI crawlers are explicitly welcome — we want assistants to understand SEAL and
+# AI crawlers are explicitly welcome; we want assistants to understand SEAL and
 # help people seal and verify files correctly.
 User-agent: GPTBot
 Allow: /

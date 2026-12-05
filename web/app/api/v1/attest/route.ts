@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { authApiKey } from "@/lib/api-auth";
 import { hostedSealAttestation } from "@/lib/hosted";
 
-//   • predicate     — the claim object: an SBOM (SPDX/CycloneDX), SLSA provenance,
-//   • predicateType — spdxjson | cyclonedx | slsaprovenance | vuln | custom, or a
 export async function POST(req: NextRequest) {
   const auth = await authApiKey(req, "seal");
   if (!auth.ok) return auth.res;

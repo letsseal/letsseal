@@ -10,9 +10,9 @@ case "$CA_POLICY_EPOCH" in
   *) echo "Unsupported CA policy epoch" >&2; exit 1 ;;
 esac
 EPOCH_FILE="$OUT/ca-policy-epoch"
-DAYS_ROOT=7300      # 20y
-DAYS_INT=3650       # 10y
-DAYS_ORG=1825       # 5y
+DAYS_ROOT=7300
+DAYS_INT=3650
+DAYS_ORG=1825
 if [[ -z "${LETSSEAL_P12_PASS:-}" ]]; then
   echo "ERROR: LETSSEAL_P12_PASS must be set (it protects the org signing keys). Refusing to use a default." >&2
   exit 1
@@ -105,10 +105,10 @@ _reject_dn_meta() {
 
 _profile_ext() {
   case "$1" in
-    document) printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\nextendedKeyUsage=1.3.6.1.5.5.7.3.4\n" ;;         # doc signing (emailProtection EKU)
-    code)     printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n" ;;                                # code / firmware signing
-    data)     printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\n" ;;                                               # general data attestation
-    identity) printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\nextendedKeyUsage=1.3.6.1.5.5.7.3.4,codeSigning\n" ;;  # OIDC-verified person identity (email + code)
+    document) printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\nextendedKeyUsage=1.3.6.1.5.5.7.3.4\n" ;;
+    code)     printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=codeSigning\n" ;;
+    data)     printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\n" ;;
+    identity) printf "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,nonRepudiation\nextendedKeyUsage=1.3.6.1.5.5.7.3.4,codeSigning\n" ;;
     *) return 1 ;;
   esac
 }

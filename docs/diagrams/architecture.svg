@@ -17,7 +17,6 @@
 
   <rect x="3" y="3" width="1154" height="494" rx="14" fill="#fbfcfd" stroke="#e6e9ee"/>
 
-  <!-- ===== ISSUANCE ===== -->
   <rect class="zone" x="28" y="42" width="1104" height="112" rx="10"/>
   <text class="zlab" x="44" y="64">ISSUANCE</text>
 
@@ -37,11 +36,9 @@
   <text class="labb" x="802" y="102" text-anchor="middle">signing-service · FastAPI, localhost · holds the intermediate key</text>
   <text class="dim"  x="802" y="122" text-anchor="middle">issues per-org signing certs; embeds PAdES · C2PA · XML · S-MIME · detached · code seals</text>
 
-  <!-- issuance -> delivery -->
   <path class="ar" d="M640,142 L640,222"/>
   <text class="dim" x="662" y="186">issues the org's signing cert</text>
 
-  <!-- ===== DELIVERY ===== -->
   <rect class="zone" x="28" y="190" width="1104" height="172" rx="10"/>
   <text class="zlab" x="44" y="212">DELIVERY</text>
 
@@ -63,11 +60,9 @@
   <rect class="box" x="868" y="322" width="256" height="40" rx="8"/>
   <text class="lab" x="884" y="347">Publish proof pages at /d/&lt;id&gt;</text>
 
-  <!-- delivery -> verify -->
   <path class="ard" d="M996,362 L996,418"/>
   <text class="dim" x="1016" y="392">anyone can check</text>
 
-  <!-- ===== VERIFY ===== -->
   <rect class="zone" x="28" y="392" width="1104" height="92" rx="10"/>
   <text class="zlab" x="44" y="414">VERIFY · anyone, with no Let's Seal server</text>
 

@@ -46,15 +46,12 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
-  /* Brand: deep ink + sealing-wax crimson. */
   --color-ink: var(--ink);
   --color-wax: var(--wax);
   --color-wax-foreground: var(--wax-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
 }
-
-/* Let's Seal uses a fixed light theme — the UI is built around white "paper". */
 
 body {
   background: var(--background);
@@ -63,56 +60,53 @@ body {
 }
 
 :root {
-  /* Warm-paper palette with a Trust Blue accent. */
-  --background: #faf9f5;              /* warm paper */
-  --foreground: #141413;             /* warm ink */
+  --background: #faf9f5;
+  --foreground: #141413;
   --card: #ffffff;
   --card-foreground: #141413;
   --popover: #ffffff;
   --popover-foreground: #141413;
-  --primary: #2563eb;                /* Trust Blue — one accent everywhere (matches site) */
+  --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --secondary: #f9f9f7;              /* subtle nested fill (surface-2) */
+  --secondary: #f9f9f7;
   --secondary-foreground: #141413;
   --muted: #f9f9f7;
-  --muted-foreground: #7b7974;       /* text-2 */
-  --accent: #f9f9f7;                 /* hover fill */
+  --muted-foreground: #7b7974;
+  --accent: #f9f9f7;
   --accent-foreground: #141413;
   --destructive: #b53333;
-  --border: rgba(31, 30, 29, 0.15);  /* hairline */
-  --input: rgba(30, 30, 29, 0.30);   /* input border */
-  --ring: #2563eb;                   /* focus = Trust Blue */
+  --border: rgba(31, 30, 29, 0.15);
+  --input: rgba(30, 30, 29, 0.30);
+  --ring: #2563eb;
   --chart-1: #2563eb;
   --chart-2: #7b7974;
   --chart-3: #97958d;
   --chart-4: #b53333;
   --chart-5: #2a9d5c;
-  --radius: 0.75rem;                 /* 12px — matches kit inputs */
-  /* Brand tokens */
-  --ink: #141413;                     /* warm ink — primary text */
-  --wax: #141413;                     /* seal renders monochrome in ink */
+  --radius: 0.75rem;
+  --ink: #141413;
+  --wax: #141413;
   --wax-foreground: #ffffff;
-  --brand: #2563eb;                   /* Trust Blue — the seal + accent (locked) */
+  --brand: #2563eb;
   --brand-foreground: #ffffff;
   --sidebar: #f9f9f7;
   --sidebar-foreground: #141413;
   --sidebar-primary: #141413;
   --sidebar-primary-foreground: #faf9f5;
-  --sidebar-accent: rgba(37, 99, 235, 0.10);   /* accent-soft */
+  --sidebar-accent: rgba(37, 99, 235, 0.10);
   --sidebar-accent-foreground: #2563eb;
   --sidebar-border: rgba(31, 30, 29, 0.15);
   --sidebar-ring: #2563eb;
 }
 
 .dark {
-  /* Warm dark paper — the light palette's counterpart. */
   --background: #191816;
   --foreground: #ecebe6;
   --card: #221f1c;
   --card-foreground: #ecebe6;
   --popover: #221f1c;
   --popover-foreground: #ecebe6;
-  --primary: #3b82f6;                 /* Trust Blue, lifted for dark contrast */
+  --primary: #3b82f6;
   --primary-foreground: #ffffff;
   --secondary: #2a2724;
   --secondary-foreground: #ecebe6;
@@ -129,7 +123,6 @@ body {
   --chart-3: #79746c;
   --chart-4: #e06666;
   --chart-5: #4ade80;
-  /* Brand tokens flip for dark */
   --ink: #ecebe6;
   --wax: #ecebe6;
   --brand: #3b82f6;
